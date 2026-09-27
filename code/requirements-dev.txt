@@ -1,0 +1,9 @@
+# Exosoma closed-loop runtime deps (venv: python3.11 -m venv .venv)
+# Activate then: ./.venv/bin/pip install -r requirements-dev.txt
+# Simulator-only run needs nothing here; these enable the Muse / LSL path.
+
+numpy>=1.26
+scipy>=1.11
+pylsl>=1.16
+neurokit2>=0.2.13
+bleak>=0.22   # Polar H10 BLE transport (single + dyad rig)

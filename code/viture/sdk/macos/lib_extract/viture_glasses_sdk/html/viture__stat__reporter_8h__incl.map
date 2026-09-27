@@ -1,0 +1,8 @@
+<map id="src/viture_stat_reporter.h" name="src/viture_stat_reporter.h">
+<area shape="rect" id="Node000001" title="Public C API for optional SDK usage statistics reporting." alt="" coords="72,5,257,31"/>
+<area shape="rect" id="Node000002" href="$viture__glasses__provider_8h.html" title="Public C API for Viture Glasses device provider lifecycle and management." alt="" coords="5,79,193,104"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="156,33,121,70,117,67,152,29"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="78,152,251,177"/>
+<area shape="poly" id="edge3_Node000001_Node000003" title=" " alt="" coords="179,29,203,62,210,83,209,105,199,125,187,143,182,140,195,123,203,103,205,84,198,64,175,32"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="112,103,147,140,143,144,108,106"/>
+</map>

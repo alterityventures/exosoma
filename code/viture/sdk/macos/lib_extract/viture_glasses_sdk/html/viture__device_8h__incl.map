@@ -1,0 +1,7 @@
+<map id="src/viture_device.h" name="src/viture_device.h">
+<area shape="rect" id="Node000001" title="Non&#45;carina device API and callback types." alt="" coords="27,5,172,31"/>
+<area shape="rect" id="Node000002" href="$viture__glasses__provider_8h.html" title="Public C API for Viture Glasses device provider lifecycle and management." alt="" coords="5,79,193,104"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="102,31,102,65,97,65,97,31"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="13,152,186,177"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="102,104,102,138,97,138,97,104"/>
+</map>

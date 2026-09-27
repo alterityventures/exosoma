@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Exosoma Admin — Management Dashboard</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #16191f; --border: #262b36;
+    --text: #e6e8ec; --muted: #8591a3; --accent: #e8a06a; --accent2: #5fd4e8;
+    --danger: #e87a7a; --ok: #7fd8a0;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; border-bottom: 1px solid var(--border); margin-bottom: 24px; }
+  .logo b { color: var(--accent); } .logo i { color: var(--accent2); font-style: normal; }
+  .pill { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+  .panel h2 { font-size: 15px; letter-spacing: .03em; color: var(--muted); text-transform: uppercase; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .stat { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .stat .val { font-size: 26px; font-weight: 600; } .stat .lbl { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  td { padding: 10px; border-bottom: 1px solid var(--border); }
+  .row-actions { display: flex; gap: 6px; }
+  button { cursor: pointer; background: var(--border); color: var(--text); border: none; border-radius: 6px; padding: 6px 12px; font-size: 12px; }
+  button.primary { background: var(--accent); color: #17130e; font-weight: 600; }
+  button.danger:hover { background: var(--danger); color: #160d0d; }
+  button.ghost { background: transparent; border: 1px solid var(--border); }
+  .status-badge { padding: 2px 10px; border-radius: 999px; font-size: 11px; }
+  .active { background: rgba(127,216,160,.15); color: var(--ok); }
+  .inactive { background: rgba(232,122,122,.15); color: var(--danger); }
+  form label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  form input { width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+  #err, #ok { display: none; margin-bottom: 16px; padding: 10px 14px; border-radius: 8px; font-size: 13px; }
+  #err { background: rgba(232,122,122,.12); color: var(--danger); border: 1px solid rgba(232,122,122,.3); }
+  #ok { background: rgba(127,216,160,.12); color: var(--ok); border: 1px solid rgba(127,216,160,.3); }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; }
+  .modal.open { display: flex; }
+  .modal-inner { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; width: 380px; max-width: 92vw; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Login -->
+  <div id="login-view" class="panel" style="max-width:420px;margin:80px auto;">
+    <div class="logo" style="font-size:20px;margin-bottom:20px;"><b>EXO</b><i>SOMA</i> <span style="color:var(--muted);font-size:12px;">Admin</span></div>
+    <div id="login-err" class="hidden" style="color:var(--danger);margin-bottom:12px;font-size:13px;"></div>
+    <form id="login-form">
+      <label>Email</label><input type="email" id="email" autocomplete="username" required>
+      <label>Password</label><input type="password" id="password" autocomplete="current-password" required>
+      <div style="margin-top:18px;"><button class="primary" type="submit" style="width:100%;padding:11px;">Sign in to dashboard</button></div>
+    </form>
+  </div>
+
+  <!-- Dashboard -->
+  <div id="dash-view" class="hidden">
+    <header>
+      <div class="logo" style="font-size:18px;"><b>EXO</b><i>SOMA</i> <span style="color:var(--muted);font-size:12px;">Management</span></div>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span id="whoami" class="pill"></span>
+        <button class="ghost" id="logout">Sign out</button>
+      </div>
+    </header>
+
+    <div id="err"></div><div id="ok"></div>
+
+    <div class="grid">
+      <div class="stat"><div class="val" id="s-total">–</div><div class="lbl">Total users</div></div>
+      <div class="stat"><div class="val" id="s-active">–</div><div class="lbl">Active</div></div>
+      <div class="stat"><div class="val" id="s-inactive">–</div><div class="lbl">Inactive</div></div>
+      <div class="stat"><div class="val" id="s-api">–</div><div class="lbl">API status</div></div>
+    </div>
+
+    <div class="panel">
+      <h2>Users</h2>
+      <table id="users-table">
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>HRV</th><th>EDA</th><th>HR</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Edit modal -->
+  <div class="modal" id="edit-modal"><div class="modal-inner">
+    <h3 style="margin-bottom:14px;">Edit user <span id="edit-title" style="color:var(--muted);font-weight:400;"></span></h3>
+    <form id="edit-form">
+      <label>Name</label><input type="text" id="e-name">
+      <label>Status</label>
+      <select id="e-status" style="width:100%;padding:9px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:13px;">
+        <option value="active">Active</option><option value="inactive">Inactive</option>
+      </select>
+      <label>Notes</label><input type="text" id="e-notes">
+      <div style="display:flex;gap:8px;margin-top:18px;">
+        <button class="primary" type="submit" style="flex:1;">Save</button>
+        <button type="button" id="edit-cancel">Cancel</button>
+      </div>
+    </form>
+  </div></div>
+
+<script src="../shared/api.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const api = window.ExoApi;
+let users = [];
+
+function flash(msg, type) {
+  const el = type === 'ok' ? $('ok') : $('err');
+  el.textContent = msg; el.style.display = 'block';
+  setTimeout(() => el.style.display = 'none', 4000);
+}
+
+function render() {
+  const tbody = document.querySelector('#users-table tbody');
+  tbody.innerHTML = users.map(u => `
+    <tr>
+      <td><strong>${esc(u.name)}</strong></td>
+      <td>${esc(u.email)}</td>
+      <td>${u.role}</td>
+      <td><span class="status-badge ${u.status}">${u.status}</span></td>
+      <td>${u.hrv.toFixed(1)}</td><td>${u.eda.toFixed(1)}</td><td>${u.hr.toFixed(0)}</td>
+      <td class="row-actions"><button class="ghost" onclick="editUser('${u.id}')">Edit</button></td>
+    </tr>`).join('');
+
+  const active = users.filter(u => u.status === 'active').length;
+  $('s-total').textContent = users.length;
+  $('s-active').textContent = active;
+  $('s-inactive').textContent = users.length - active;
+  $('s-api').textContent = 'online';
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function load() {
+  try {
+    users = (await api.listUsers()).users;
+    render();
+  } catch (e) { flash(e.detail, 'err'); }
+}
+
+// -- login ---------------------------------------------------------- //
+$('login-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  $('login-err').classList.add('hidden');
+  try {
+    await api.login($('email').value.trim(), $('password').value);
+    $('login-view').classList.add('hidden');
+    $('dash-view').classList.remove('hidden');
+    $('whoami').textContent = api.role === 'admin' ? 'Administrator' : api.role;
+    load();
+  } catch (e) {
+    $('login-err').textContent = e.detail; $('login-err').classList.remove('hidden');
+  }
+});
+
+// -- session restore ------------------------------------------------- //
+(function init() {
+  if (api.isAuthed) {
+    // token exists -> try /me; if it fails, api clears and shows login
+    api.me().then(() => {
+      $('login-view').classList.add('hidden');
+      $('dash-view').classList.remove('hidden');
+      $('whoami').textContent = api.role === 'admin' ? 'Administrator' : api.role;
+      load();
+    }).catch(() => {});
+  }
+})();
+
+$('logout').addEventListener('click', () => { api.clear(); location.reload(); });
+
+// -- edit modal ------------------------------------------------------- //
+let editingId = null;
+window.editUser = (id) => {
+  const u = users.find(x => x.id === id); if (!u) return;
+  editingId = id;
+  $('edit-title').textContent = u.email;
+  $('e-name').value = u.name; $('e-status').value = u.status; $('e-notes').value = u.notes || '';
+  $('edit-modal').classList.add('open');
+};
+$('edit-cancel').addEventListener('click', () => $('edit-modal').classList.remove('open'));
+$('edit-modal').addEventListener('click', e => { if (e.target.id === 'edit-modal') $('edit-modal').classList.remove('open'); });
+$('edit-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    await api.updateUser(editingId, { name: $('e-name').value, status: $('e-status').value, notes: $('e-notes').value });
+    $('edit-modal').classList.remove('open');
+    flash('Saved', 'ok'); load();
+  } catch (e) { flash(e.detail, 'err'); }
+});
+</script>
+</body>
+</html>

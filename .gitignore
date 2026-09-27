@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Local-first data — never commit raw biometric or voice data
+data/
+**/data/
+*.wav
+*.mp3
+*.m4a
+*.sqlite
+*.db
+
+# Secrets & keys (already present in this dir)
+*.key
+*.crt
+*.pem
+.env
+
+# OS
+.DS_Store

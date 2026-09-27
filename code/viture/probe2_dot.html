@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>probe2 anchored dot</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #000; overflow: hidden;
+              cursor: none; user-select: none; }
+  #dot { position: absolute; width: 46px; height: 46px; border-radius: 50%;
+         background: #ffd166; box-shadow: 0 0 24px 6px rgba(255,209,102,.55);
+         top: 50%; transform: translate(-50%, -50%); left: 50%; }
+  #cross { position: absolute; left: 50%; top: 50%; width: 2px; height: 28px;
+           background: rgba(255,255,255,.18); transform: translate(-50%,-50%); }
+  #state { position: absolute; left: 50%; top: 8%; transform: translateX(-50%);
+           font: 20px -apple-system, sans-serif; color: rgba(255,255,255,.35);
+           letter-spacing: .12em; }
+  #count { position: absolute; left: 50%; top: 85%; transform: translateX(-50%);
+           font: 16px -apple-system, sans-serif; color: rgba(255,255,255,.25); }
+  #setup { position: absolute; left: 50%; top: 62%; transform: translateX(-50%);
+           font: 17px -apple-system, sans-serif; color: rgba(255,255,255,.30);
+           text-align: center; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div id="cross"></div>
+<div id="dot"></div>
+<div id="state">SETUP</div>
+<div id="count"></div>
+<div id="setup"></div>
+<script>
+// Anchored-dot renderer: dot's screen x compensates head yaw so the dot
+// stays fixed in world space. yaw_deg arrives over WS from the IMU bridge.
+const dot = document.getElementById('dot');
+const stateEl = document.getElementById('state');
+const countEl = document.getElementById('count');
+const setupEl = document.getElementById('setup');
+setupEl.innerHTML = 'GET COMFORTABLE · LOOK STRAIGHT AHEAD<br>SESSION STARTS SOON';
+setTimeout(() => { setupEl.innerHTML = ''; }, 25000);
+
+// mapping: 1 deg yaw -> pixels. FOV of VITURE ~55 deg across 1920 px.
+const PX_PER_DEG = 1920 / 55;
+let yawNow = 0;          // live head yaw (deg, NWU from IMU)
+let yawRef = null;       // recenter reference
+let mode = 'baseline';   // baseline | turns | recovery
+let ws = null;
+
+function connect() {
+  ws = new WebSocket('ws://127.0.0.1:8799/yaw');
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.yaw !== undefined) {
+      yawNow = m.yaw;
+      if (yawRef === null) yawRef = yawNow;
+    }
+    if (m.mode !== undefined) { mode = m.mode; stateEl.textContent = m.mode.toUpperCase(); }
+        if (m.mode === 'turns') setupEl.innerHTML = '';
+    if (m.count !== undefined) countEl.textContent = m.count;
+    if (m.recenter) yawRef = yawNow;
+  };
+  ws.onclose = () => setTimeout(connect, 500);
+  ws.onerror = () => ws.close();
+}
+connect();
+
+function render() {
+  const rel = (yawNow - yawRef) || 0;   // deg turned from reference
+  // dot anchored: move dot opposite to head turn
+  const x = 960 + (rel * PX_PER_DEG);
+  dot.style.left = `${x}px`;
+  // fade dot if beyond screen edge (client has turned far)
+  const vis = (x > -60 && x < 1980) ? 1 : 0.06;
+  dot.style.opacity = vis;
+  requestAnimationFrame(render);
+}
+render();
+</script>
+</body>
+</html>

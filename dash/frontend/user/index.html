@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Exosoma — My Dashboard</title>
+<style>
+  :root {
+    --bg: #f6f5f3; --card: #ffffff; --border: #e6e2dc; --ink: #1c1a18; --muted: #8a837a;
+    --accent: #b98a5e; --accent-soft: #e8d9c6; --spark: #3f7d8c; --ok: #5f8d6e;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: Georgia, serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 32px 24px 80px; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 28px; }
+  .logo { font-size: 22px; letter-spacing: .08em; }
+  .logo b { color: var(--accent); } .logo i { color: var(--spark); font-style: normal; }
+  .pill { font-size: 12px; color: var(--muted); border: 1px solid var(--border); padding: 5px 12px; border-radius: 999px; }
+  .intro { font-style: italic; color: var(--muted); margin-bottom: 24px; line-height: 1.6; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 18px; }
+  .card h2 { font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin-bottom: 14px; }
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .metric { text-align: center; padding: 10px; }
+  .metric .v { font-size: 30px; font-weight: 700; } .metric .l { font-size: 11px; color: var(--muted); margin-top: 4px; letter-spacing: .06em; text-transform: uppercase; }
+  .state { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 12px; background: var(--accent-soft); }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+  .state-text { font-size: 15px; }
+  form label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  form input { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: #fff; font-size: 14px; font-family: inherit; }
+  button { cursor: pointer; font-family: Georgia, serif; font-size: 13px; border-radius: 8px; padding: 9px 16px; border: none; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.ghost { background: transparent; border: 1px solid var(--border); color: var(--ink); }
+  #msg { display: none; margin-top: 12px; padding: 10px 14px; border-radius: 8px; font-size: 13px; }
+  #msg.ok { display: block; background: rgba(95,141,110,.12); color: var(--ok); }
+  #msg.err { display: block; background: rgba(180,90,80,.12); color: #b45a50; }
+  .login-card { max-width: 380px; margin: 100px auto 0; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="login-card" class="card login-card hidden">
+    <div class="logo" style="margin-bottom:16px;"><b>EXO</b><i>SOMA</i></div>
+    <form id="login-form">
+      <label>Email</label><input type="email" id="email" autocomplete="username" required>
+      <label>Password</label><input type="password" id="password" autocomplete="current-password" required>
+      <div style="margin-top:18px;"><button class="primary" type="submit" style="width:100%;padding:12px;">Continue</button></div>
+    </form>
+  </div>
+
+  <div id="dash" class="hidden">
+    <header>
+      <div class="logo"><b>EXO</b><i>SOMA</i></div>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span class="pill" id="greeting"></span>
+        <button class="ghost" id="logout" style="padding:5px 12px;">Sign out</button>
+      </div>
+    </header>
+
+    <p class="intro">"An environment that listens. When your nervous system settles, the world settles with you — this is your quiet reflection of it all."</p>
+
+    <div class="card" style="border-color:var(--accent);">
+      <h2>Current state</h2>
+      <div class="state">
+        <span class="dot"></span>
+        <span class="state-text" id="state-text">Reading your rhythm…</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Your metrics</h2>
+      <div class="metrics">
+        <div class="metric"><div class="v" id="m-hrv">–</div><div class="l">HRV</div></div>
+        <div class="metric"><div class="v" id="m-hr">–</div><div class="l">Heart rate</div></div>
+        <div class="metric"><div class="v" id="m-eda">–</div><div class="l">EDA</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Your details</h2>
+      <form id="settings-form">
+        <label>Display name</label><input type="text" id="f-name">
+        <label>Status</label>
+        <div style="color:var(--muted);font-size:13px;margin-top:2px;"><span id="f-status"></span></div>
+        <div style="margin-top:14px;"><button class="primary" type="submit" id="save">Save</button></div>
+        <div id="msg"></div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script src="../shared/api.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const api = window.ExoApi;
+let me = null;
+
+function showMsg(msg, type) { const m = $('msg'); m.textContent = msg; m.className = type; }
+
+function bandFromMetrics(u) {
+  if (!u) return null;
+  // Same bands as the backend model (heuristic, matches model.py thresholds).
+  if (u.hrv < 30 && u.eda > 2) return { name: 'Dysregulated', hint: 'The world feels fractured. It is not judging you — it recognizes you.' };
+  if (u.hr > 95 || u.eda > 2) return { name: 'Activated', hint: 'A sharp spark. Useful, but you may want a longer exhale.' };
+  return { name: 'Settled', hint: 'The world breathes with you, quietly.' };
+}
+
+function render() {
+  const b = bandFromMetrics(me);
+  if (b) { $('state-text').textContent = `${b.name} — ${b.hint}`; }
+  $('m-hrv').textContent = me.hrv.toFixed(1);
+  $('m-hr').textContent = me.hr.toFixed(0);
+  $('m-eda').textContent = me.eda.toFixed(1);
+  $('greeting').textContent = me.name;
+  $('f-name').value = me.name;
+  $('f-status').textContent = me.status;
+}
+
+async function load() {
+  try { me = await api.me(); render(); } catch (e) { /* handled by api 401 */ }
+}
+
+// login flow
+$('login-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    await api.login($('email').value.trim(), $('password').value);
+    $('login-card').classList.add('hidden'); $('dash').classList.remove('hidden');
+    load();
+  } catch (e) { showMsg(e.detail, 'err'); }
+});
+
+(function init() {
+  if (api.isAuthed) {
+    api.me().then(() => { $('login-card').classList.add('hidden'); $('dash').classList.remove('hidden'); load(); })
+      .catch(() => { $('login-card').classList.remove('hidden'); });
+  } else {
+    $('login-card').classList.remove('hidden');
+  }
+})();
+
+$('logout').addEventListener('click', () => { api.clear(); location.reload(); });
+
+$('settings-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    me = await api.updateMe({ name: $('f-name').value });
+    render(); showMsg('Saved.', 'ok');
+  } catch (e) { showMsg(e.detail, 'err'); }
+});
+</script>
+</body>
+</html>

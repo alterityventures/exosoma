@@ -1,0 +1,11 @@
+# Exosoma dash backend — pinned to the security-hardened set from libraries-and-security.md
+# cryptography >=49 fixed CVE-2026-69247/69248/69249 (Bleichenbacher PKCS7 oracle, wildcard SAN, chain DoS)
+fastapi==0.116.1
+uvicorn[standard]==0.35.0
+pydantic==2.11.4
+pydantic-settings==2.9.1
+email-validator==2.2.0
+PyJWT==2.13.1    # >=2.13 fixed CVE-2026-48525/48526 (algorithm confusion / DoS) — do NOT also install python-jose
+argon2-cffi>=25.1.0
+cryptography>=49.0.2
+python-multipart>=0.0.20

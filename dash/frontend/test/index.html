@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#020617">
+<title>Exosoma — Phone Testbed (Layer 0)</title>
+<style>
+  :root { --bg:#020617; --fg:#e2e8f0; --mut:#94a3b8; --green:#34d399; --cyan:#22d3ee; --amber:#fbbf24; --rose:#fb7185; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html { -webkit-text-size-adjust:100%; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--fg);
+         min-height:100vh; min-height:100dvh; display:flex; justify-content:center; padding:16px;
+         padding-left:max(16px, env(safe-area-inset-left));
+         padding-right:max(16px, env(safe-area-inset-right));
+         overflow-x:hidden; }
+  .app { max-width:440px; width:100%; min-width:0; }
+  header { text-align:center; margin-bottom:12px; }
+  header h1 { font-size:1.3rem; font-weight:700; letter-spacing:-0.02em; }
+  header p { color:var(--mut); font-size:0.8rem; }
+  .card { background:#0f172a; border:1px solid #1e293b; border-radius:14px; padding:16px; margin-bottom:12px; }
+  .card h2 { font-size:0.95rem; letter-spacing:0.02em; color:var(--mut); font-weight:600; text-transform:uppercase; font-size:0.75rem; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; min-width:0; }
+  .stat { flex:1 1 90px; min-width:0; background:#020617; border:1px solid #1e293b; border-radius:10px; padding:10px; text-align:center; overflow:hidden; }
+  .stat .num { font-size:1.6rem; font-weight:800; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; }
+  .stat .lbl { font-size:0.65rem; color:var(--mut); }
+  .stat.hr .num{color:var(--cyan);} .stat.hrv .num{color:var(--green);} .stat.band .num{color:var(--amber);}
+  button { background:#1e293b; color:var(--fg); border:1px solid #334155; border-radius:10px; padding:12px 16px;
+           font-size:0.95rem; font-weight:600; cursor:pointer; transition:transform .05s; min-width:0; }
+  button:active { transform:scale(0.97); }
+  button.primary { background:#0d9488; border-color:#0d9488; color:#fff; }
+  button.off { background:#f43f5e; border-color:#f43f5e; color:#fff; }
+  .bilateral-canvas, .pacer-canvas { width:100%; max-width:100%; height:120px; border:1px solid #1e293b; border-radius:10px; background:#020617; }
+  .flash { position:fixed; inset:0; pointer-events:none; background:#000; z-index:99; opacity:0; }
+  .camera { width:100%; max-width:100%; height:auto; border-radius:10px; border:1px solid #1e293b; display:block; background:#000; }
+  .camera-wrap { position:relative; }
+  .camera-wrap.capture { border-color:#34d399; }
+  .overlay-hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#94a3b8;
+                  font-size:0.85rem; background:rgba(2,6,23,0.55); border-radius:10px; text-align:center; padding:12px;}
+  .pill { display:inline-block; background:#1e293b; padding:4px 10px; border-radius:999px; font-size:0.75rem; color:#e2e8f0; }
+  .pill.green{background:#064e3b;color:#6ee7b7;} .pill.amber{background:#78350f;color:#fcd34d;}
+  #narrative { min-height:70px; font-style:italic; color:#a7f3d0; font-size:1rem; line-height:1.5; }
+  .log { max-height:120px; overflow-y:auto; overflow-x:hidden; word-break:break-all; font-family:ui-monospace,monospace; font-size:0.7rem; color:#64748b; }
+  .toggle-row { display:flex; align-items:center; gap:10px; }
+  .toggle-row label { font-size:0.8rem; color:var(--mut); }
+  input[type=range]{ width:100%; accent-color:#14b8a6; }
+  .mic-note{font-size:0.7rem;color:#64748b;margin-top:6px;}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Exosoma · Phone Testbed</h1>
+    <p>Local-first closed loop: camera PPG → model → entrainment/vibration/audio</p>
+  </header>
+
+  <!-- INPUT: camera PPG -->
+    <div class="camera-wrap" id="camWrap">
+      <video id="video" class="camera" playsinline muted></video>
+      <canvas id="camCanvas" class="camera" style="display:none"></canvas>
+      <div class="overlay-hint" id="camHint">Tap start, then cover the lens with a finger</div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="camStart" class="primary">▶ Start camera</button>
+      <button id="camStop" disabled>■ Stop</button>
+      <button id="breathCamStart">🌬 Breath mode</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="h10Start" class="primary">⌚ H10 strap (Web BT)</button>
+      <button id="h10Stop" disabled>■ Strap off</button>
+      <span class="pill" id="h10Pill" style="display:none">frames: 0</span>
+    </div>
+    <p class="mic-note" id="h10Note">Web Bluetooth: Android Chrome only (HTTPS). Streams Polar H10 direct — no app. Relays raw frames to the central point when logged in.</p>
+    <video id="breathVideo" playsinline muted style="display:none"></video>
+    <div class="overlay-hint" id="breathHint" style="display:none">Point the lens at your chest</div>
+  </div>
+
+  <!-- LIVE STATS -->
+  <div class="card">
+    <h2>2 · Live state</h2>
+    <div class="row">
+      <div class="stat hr"><div class="num" id="sHR">—</div><div class="lbl">HR bpm</div></div>
+      <div class="stat hrv"><div class="num" id="sHRV">—</div><div class="lbl">HRV RMSSD</div></div>
+      <div class="stat band"><div class="num" id="sBand">—</div><div class="lbl">State</div></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div class="stat" style="min-width:0"><div class="num" id="sLAT" style="color:#a78bfa">0</div><div class="lbl">samples</div></div>
+      <div class="stat" style="min-width:0"><div class="num" id="sQual" style="color:#fbbf24">—</div><div class="lbl">quality</div></div>
+      <div class="stat" style="min-width:0"><div class="num" id="sBreath" style="color:#fbbf24">—</div><div class="lbl">breath/min</div></div>
+      <div class="stat" style="min-width:0"><div class="num" id="sRSA" style="color:#a7f3d0">—</div><div class="lbl">coherence</div></div>
+    </div>
+    <div id="narrative" style="margin-top:10px">The world is listening.</div>
+  </div>
+
+  <!-- OUTPUTS -->
+  <div class="card">
+    <h2>3 · Entrainment outputs</h2>
+    <div class="toggle-row">
+      <button id="bnStart" class="primary">🎧 Binaural</button>
+      <label>freq
+        <select id="bnFreq">
+          <option value="4">theta 4Hz</option>
+          <option value="6">theta 6Hz</option>
+          <option value="10" selected>alpha 10Hz</option>
+        </select>
+      </label>
+    </div>
+    <div class="toggle-row" style="margin-top:8px">
+      <button id="bnPair">🎵 Beat-pairs</button>
+      <label>pair
+        <select id="bnPairName">
+          <option value="schumann">Schumann 7.83Hz (220/227.83)</option>
+          <option value="alpha" selected>alpha 10Hz (220/230)</option>
+          <option value="theta">theta 4Hz (192/196)</option>
+          <option value="delta">delta 2Hz (128/130)</option>
+        </select>
+      </label>
+    </div>
+    <div class="toggle-row" style="margin-top:8px">
+      <button id="blStart">⬒ Bilateral visual</button>
+      <label>rate/Hz
+        <select id="blFreq">
+          <option value="1">1 Hz (EMDR calm)</option>
+          <option value="0.5">0.5 Hz</option>
+          <option value="2">2 Hz</option>
+        </select>
+      </label>
+    </div>
+    <div class="toggle-row" style="margin-top:8px">
+      <button id="vibBtn" class="primary">📳 Haptic test</button>
+      <button id="flashBtn">⚡ Screen flash</button>
+      <button id="breathBtn">🌬 Breath pacer</button>
+    </div>
+    <p class="mic-note">Bilateral/breath visuals below. Haptic uses phone vibration motor (buzzy but real).</p>
+    <canvas id="bilateralCanvas" class="bilateral-canvas" style="margin-top:8px"></canvas>
+    <canvas id="pacerCanvas" class="pacer-canvas" style="margin-top:8px;display:none"></canvas>
+  </div>
+
+  <!-- MODE toggle -->
+  <div class="card">
+    <h2>4 · Session mode</h2>
+    <div class="row">
+      <button id="loopBtn" class="primary">▶ Run loop</button>
+      <button id="calmBtn">😌 I feel settled</button>
+      <button id="stressBtn">😰 Feeling activated</button>
+      <button id="saveBtn">💾 Save session</button>
+    </div>
+    <p class="mic-note" id="sessionInfo">Not running. Tap "Run loop" to auto-actuate on state.</p>
+  </div>
+
+  <div class="card"><h2>Log</h2><div class="log" id="log"></div></div>
+</div>
+<script src="testbed.js"></script>
+</body>
+</html>

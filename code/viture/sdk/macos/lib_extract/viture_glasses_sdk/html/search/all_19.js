@@ -1,0 +1,27 @@
+var searchData=
+[
+  ['pass_20through_20camera_20example_0',['Complete Pass-Through Camera Example',['../page_camera.html#autotoc_md151',1,'']]],
+  ['pass_20through_20camera_20uvc_1',['Pass-Through Camera (UVC)',['../page_camera.html#autotoc_md144',1,'']]],
+  ['pattern_2',['JNI Bridge Pattern',['../page_android.html#autotoc_md166',1,'']]],
+  ['permission_20flow_3',['USB Permission Flow',['../page_android.html#autotoc_md163',1,'']]],
+  ['pid_4',['Step 1 — Discover the Camera VID/PID',['../page_camera.html#autotoc_md145',1,'']]],
+  ['platforms_5',['Supported Platforms',['../page_overview.html#autotoc_md27',1,'']]],
+  ['polling_6',['polling',['../page_concepts.html#autotoc_md44',1,'Callbacks vs. Polling'],['../page_head_tracking.html#autotoc_md91',1,'Carina (Luma Ultra) — 6DoF Pose Polling'],['../page_quickstart.html#autotoc_md72',1,'Step 6 — Enable IMU or Start Pose Polling']]],
+  ['polling_20model_7',['Carina — Polling Model',['../page_concepts.html#autotoc_md46',1,'']]],
+  ['polling_20on_20android_8',['Carina Pose Polling on Android',['../page_android.html#autotoc_md170',1,'']]],
+  ['polling_20rate_9',['Polling Rate',['../page_head_tracking.html#autotoc_md95',1,'']]],
+  ['polling_20the_20pose_10',['Polling the Pose',['../page_head_tracking.html#autotoc_md93',1,'']]],
+  ['pose_11',['Polling the Pose',['../page_head_tracking.html#autotoc_md93',1,'']]],
+  ['pose_20callback_12',['Pose Callback',['../page_head_tracking.html#autotoc_md84',1,'']]],
+  ['pose_20data_20with_20the_20render_20thread_13',['Sharing Pose Data with the Render Thread',['../page_head_tracking.html#autotoc_md88',1,'']]],
+  ['pose_20polling_14',['pose polling',['../page_head_tracking.html#autotoc_md91',1,'Carina (Luma Ultra) — 6DoF Pose Polling'],['../page_quickstart.html#autotoc_md72',1,'Step 6 — Enable IMU or Start Pose Polling']]],
+  ['pose_20polling_20on_20android_15',['Carina Pose Polling on Android',['../page_android.html#autotoc_md170',1,'']]],
+  ['pose_20prediction_16',['Pose Prediction',['../page_head_tracking.html#autotoc_md94',1,'']]],
+  ['power_20on_20mode_17',['Default Power-On Mode',['../page_device_control.html#autotoc_md117',1,'']]],
+  ['practical_20example_18',['Practical Example',['../page_device_control.html#autotoc_md137',1,'']]],
+  ['prediction_19',['Pose Prediction',['../page_head_tracking.html#autotoc_md94',1,'']]],
+  ['prerequisites_20',['Prerequisites',['../page_quickstart.html#autotoc_md56',1,'']]],
+  ['presets_21',['Duty Cycle Presets',['../api_protocol_public.html#autotoc_md226',1,'']]],
+  ['product_20market_20names_22',['Product Market Names',['../api_protocol_public.html#autotoc_md223',1,'']]],
+  ['provider_23',['provider',['../page_camera.html#autotoc_md146',1,'Step 2 — Create the Camera Provider'],['../page_quickstart.html#autotoc_md64',1,'Step 2 — Create the Provider']]]
+];

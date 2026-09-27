@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EXOSOMA — A Nervous System, Made World</title>
+<style>
+  :root {
+    --chorus: #e8a06a;      /* warm amber — entrainment */
+    --chorus-dim: #7a4a2a;
+    --spark: #5fd4e8;       /* sharp cyan — divergence */
+    --spark-dim: #1f5a6a;
+    --void: #0a0d12;
+    --void-2: #10151d;
+    --ink: #d8dde4;
+    --ink-dim: #7a8494;
+    --good: #7fd8a0;
+    --warn: #e8c06a;
+    --bad: #e87a6a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--void);
+    color: var(--ink);
+    font-family: "Georgia", "Times New Roman", serif;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  #app { position: relative; height: 100vh; width: 100vw; overflow: hidden; }
+
+  /* ---- The world (background) ---- */
+  #world {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 50% 40%, var(--void-2) 0%, var(--void) 70%);
+    transition: background 3s ease;
+    z-index: 0;
+  }
+  #world.entrained { background: radial-gradient(ellipse at 50% 40%, #1a1410 0%, #0a0d12 70%); }
+  #world.divergent { background: radial-gradient(ellipse at 50% 40%, #0a1418 0%, #0a0d12 70%); }
+  #world.dysregulated { background: radial-gradient(ellipse at 50% 40%, #1a0f0f 0%, #0a0d12 70%); }
+
+  /* The world's heartbeat — a pulsing core */
+  #core {
+    position: absolute; left: 50%; top: 42%;
+    width: 120px; height: 120px; margin: -60px 0 0 -60px;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--chorus) 0%, transparent 70%);
+    opacity: 0.5;
+    filter: blur(2px);
+    transition: background 2s ease;
+    z-index: 1;
+  }
+  #core.spark { background: radial-gradient(circle, var(--spark) 0%, transparent 70%); }
+
+  /* drifting motes */
+  .mote {
+    position: absolute; border-radius: 50%;
+    background: var(--chorus); opacity: 0.15;
+    filter: blur(1px);
+    z-index: 1;
+    transition: background 2s ease;
+  }
+  .mote.spark { background: var(--spark); }
+
+  /* ---- UI overlay ---- */
+  #ui { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; }
+
+  #topbar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 20px; font-size: 13px; letter-spacing: 0.08em;
+    color: var(--ink-dim); text-transform: uppercase;
+  }
+  #topbar .brand { font-size: 15px; letter-spacing: 0.25em; color: var(--ink); }
+  #topbar .brand .exo { color: var(--chorus); }
+  #topbar .brand .soma { color: var(--spark); }
+
+  #state-pill {
+    padding: 5px 12px; border-radius: 20px; border: 1px solid var(--ink-dim);
+    font-size: 12px; letter-spacing: 0.12em;
+  }
+  #state-pill.entrained { border-color: var(--chorus); color: var(--chorus); }
+  #state-pill.divergent { border-color: var(--spark); color: var(--spark); }
+  #state-pill.dysregulated { border-color: var(--bad); color: var(--bad); }
+
+  #main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 24px; text-align: center; }
+
+  #voice {
+    font-size: 20px; line-height: 1.6; max-width: 640px;
+    color: var(--ink); font-style: italic; min-height: 96px;
+    transition: opacity 0.6s ease;
+  }
+  #voice .chorus { color: var(--chorus); font-style: normal; }
+  #voice .spark { color: var(--spark); font-style: normal; }
+
+  #breath {
+    margin: 28px auto 0; width: 200px; height: 200px; position: relative;
+  }
+  #breath-ring {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 2px solid var(--chorus-dim);
+    transition: transform 4s ease, border-color 1s ease;
+  }
+  #breath-ring.inhale { transform: scale(1.0); border-color: var(--chorus); }
+  #breath-ring.exhale { transform: scale(0.55); border-color: var(--spark-dim); }
+  #breath-label {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 15px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--ink-dim);
+  }
+
+  #pulse-readout {
+    margin-top: 22px; font-size: 13px; letter-spacing: 0.1em; color: var(--ink-dim);
+    min-height: 20px;
+  }
+  #pulse-readout .val { color: var(--ink); }
+
+  #controls {
+    display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap; justify-content: center;
+  }
+  .btn {
+    padding: 10px 18px; border-radius: 8px; border: 1px solid var(--ink-dim);
+    background: transparent; color: var(--ink); font-family: inherit; font-size: 14px;
+    cursor: pointer; letter-spacing: 0.05em; transition: all 0.2s ease;
+  }
+  .btn:hover { border-color: var(--ink); background: rgba(255,255,255,0.04); }
+  .btn.primary { border-color: var(--chorus); color: var(--chorus); }
+  .btn.primary:hover { background: rgba(232,160,106,0.1); }
+  .btn.spark { border-color: var(--spark); color: var(--spark); }
+  .btn.spark:hover { background: rgba(95,212,232,0.1); }
+  .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+  #fragment {
+    position: absolute; bottom: 18px; left: 20px; z-index: 20;
+    font-size: 12px; letter-spacing: 0.1em; color: var(--ink-dim);
+  }
+  #fragment .grow { color: var(--chorus); }
+
+  #log {
+    position: absolute; bottom: 18px; right: 20px; z-index: 20;
+    font-size: 12px; color: var(--ink-dim); text-align: right; max-width: 300px;
+    line-height: 1.5;
+  }
+
+  /* ---- Oura panel ---- */
+  #oura-panel {
+    position: absolute; top: 60px; right: 20px; z-index: 30;
+    width: 300px; background: rgba(16,21,29,0.92); border: 1px solid var(--ink-dim);
+    border-radius: 10px; padding: 16px; font-size: 13px; display: none;
+  }
+  #oura-panel.open { display: block; }
+  #oura-panel h3 { font-size: 13px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--ink); margin-bottom: 10px; }
+  #oura-panel label { display: block; font-size: 12px; color: var(--ink-dim); margin: 8px 0 4px; }
+  #oura-panel input {
+    width: 100%; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--ink-dim);
+    background: var(--void); color: var(--ink); font-family: inherit; font-size: 13px;
+  }
+  #oura-panel .row { display: flex; justify-content: space-between; margin-top: 8px; font-size: 12px; color: var(--ink-dim); }
+  #oura-panel .row .val { color: var(--ink); }
+  #oura-status { margin-top: 10px; font-size: 12px; line-height: 1.5; color: var(--ink-dim); }
+  #oura-status.ok { color: var(--good); }
+  #oura-status.warn { color: var(--warn); }
+  #oura-status.err { color: var(--bad); }
+  #oura-note { margin-top: 10px; font-size: 11px; line-height: 1.5; color: var(--ink-dim); border-top: 1px solid var(--ink-dim); padding-top: 8px; }
+
+  /* ---- Intro / overlay screens ---- */
+  .screen {
+    position: absolute; inset: 0; z-index: 40;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: var(--void); padding: 24px; text-align: center;
+  }
+  .screen.hidden { display: none; }
+  .screen h1 { font-size: 42px; letter-spacing: 0.3em; margin-bottom: 8px; }
+  .screen h1 .exo { color: var(--chorus); }
+  .screen h1 .soma { color: var(--spark); }
+  .screen .sub { font-size: 15px; color: var(--ink-dim); letter-spacing: 0.15em; text-transform: uppercase; margin-bottom: 30px; }
+  .screen p { max-width: 560px; line-height: 1.7; font-size: 16px; color: var(--ink); margin-bottom: 14px; }
+  .screen p.dim { color: var(--ink-dim); font-size: 14px; }
+  .screen .btn { margin-top: 10px; }
+
+  #ritual-screen .ritual-core {
+    width: 180px; height: 180px; border-radius: 50%; margin: 20px auto;
+    border: 2px solid var(--chorus); display: flex; align-items: center; justify-content: center;
+    font-size: 14px; letter-spacing: 0.2em; color: var(--chorus); text-transform: uppercase;
+    transition: transform 4s ease, border-color 1s ease;
+  }
+  #ritual-screen .ritual-core.inhale { transform: scale(1.0); }
+  #ritual-screen .ritual-core.exhale { transform: scale(0.5); border-color: var(--spark); }
+  #ritual-screen .ritual-progress { font-size: 13px; color: var(--ink-dim); letter-spacing: 0.1em; margin-top: 10px; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="world"></div>
+  <div id="core"></div>
+
+  <div id="ui">
+    <div id="topbar">
+      <div class="brand"><span class="exo">EXO</span><span class="soma">SOMA</span></div>
+      <div id="state-pill">Awakening</div>
+    </div>
+
+    <div id="main">
+      <div id="voice">The Exosoma stirs. It has been fractured for a long time. It is waiting for a Soma to carry its lost rhythm.</div>
+      <div id="breath">
+        <div id="breath-ring"></div>
+        <div id="breath-label">Breathe</div>
+      </div>
+      <div id="pulse-readout"></div>
+      <div id="controls">
+        <button class="btn primary" id="btn-breathe">Begin the Breath</button>
+        <button class="btn spark" id="btn-spark" disabled>Strike the Spark</button>
+        <button class="btn" id="btn-ritual" disabled>Enter the Ritual</button>
+        <button class="btn" id="btn-oura">Oura Ring</button>
+      </div>
+    </div>
+
+    <div id="fragment">FRAGMENT <span class="grow" id="fragment-level">I</span></div>
+    <div id="log"></div>
+  </div>
+
+  <div id="oura-panel">
+    <h3>Oura Ring — Layer 1</h3>
+    <label>Access Token</label>
+    <input type="password" id="oura-token" placeholder="OAuth2 access token">
+    <div class="row"><span>Heart rate</span><span class="val" id="oura-hr">—</span></div>
+    <div class="row"><span>Last sync</span><span class="val" id="oura-sync">—</span></div>
+    <div class="row"><span>Mode</span><span class="val" id="oura-mode">Interoceptive</span></div>
+    <button class="btn" id="btn-oura-connect" style="width:100%;margin-top:12px;">Connect</button>
+    <div id="oura-status">Not connected. The world runs on your felt sense.</div>
+    <div id="oura-note">Oura data is not real-time: it syncs ring → phone → cloud → API, with delays of minutes to hours. Heart rate arrives in ~5-minute samples. The Pulse uses your most recent synced state, not a live stream.</div>
+  </div>
+
+  <!-- Intro -->
+  <div class="screen" id="intro-screen">
+    <h1><span class="exo">EXO</span><span class="soma">SOMA</span></h1>
+    <div class="sub">A nervous system, made world</div>
+    <p>There is a place called the <b>Exosoma</b> — a vast, living structure that is the external body of a civilization. It senses, remembers, and regulates itself the way a nervous system does. But it has been <b>fractured</b>: its parts have stopped communicating, its rhythms have desynchronized, and it is slowly dysregulating.</p>
+    <p>You are a <b>Soma</b> — a being who carries a fragment of the Exosoma's lost rhythm inside you. There is no enemy here. The enemy is dysregulation itself, and you cannot defeat it by fighting. You can only regulate it.</p>
+    <p class="dim">When you regulate, the world regulates. The world is a mirror, not a judge. It never blames you for what it feels.</p>
+    <button class="btn primary" id="btn-begin">Enter the Exosoma</button>
+  </div>
+
+  <!-- Ritual -->
+  <div class="screen hidden" id="ritual-screen">
+    <h1 style="font-size:26px;letter-spacing:0.2em;">THE RITUAL OF RESONANCE</h1>
+    <p class="dim" style="margin-top:10px;">The Chorus holds the door, but only a Spark can light the way. Breathe with the world. Find its rhythm. Let it find yours.</p>
+    <div class="ritual-core" id="ritual-core">Breathe</div>
+    <div class="ritual-progress" id="ritual-progress">Cycle 1 of 5</div>
+    <button class="btn" id="btn-ritual-exit" style="margin-top:20px;">Return to the World</button>
+  </div>
+
+  <script>
+  // ============================================================
+  // EXOSOMA — PoC Game
+  // Layer 0: interoceptive play (felt Pulse, breath, Resonance,
+  //          Spark, Ritual, Fragment, worldbuilding)
+  // Layer 1: Oura Ring integration (heart rate / HRV via Cloud API)
+  // ============================================================
+
+  const $ = (id) => document.getElementById(id);
+  const world = $('world'), core = $('core'), voice = $('voice');
+  const breathRing = $('breath-ring'), breathLabel = $('breath-label');
+  const statePill = $('state-pill'), pulseReadout = $('pulse-readout');
+  const fragmentLevel = $('fragment-level'), logEl = $('log');
+
+  // ---- World state ----
+  const STATE = { ENTRAINED: 'entrained', DIVERGENT: 'divergent', DYSREGULATED: 'dysregulated' };
+  let state = STATE.DYSREGULATED;   // the world starts fractured; the player regulates it
+  let fragment = 1;            // Fragment growth (1..5)
+  let breathActive = false;
+  let breathPhase = 'idle';    // idle | inhale | hold | exhale
+  let breathCount = 0;         // completed breath cycles
+  let sparkReady = false;
+  let ritualActive = false;
+  let ritualCycle = 0;
+  let ouraConnected = false;
+  let ouraHR = null;
+  let ouraLastSync = null;
+  let ouraMode = 'interoceptive'; // interoceptive | oura
+
+  // The world's ambient rhythm (beats per minute of the world's "heart")
+  let worldBPM = 60;
+  let playerBPM = 60;          // Layer 0: felt; Layer 1: from Oura
+
+  // ---- The voice (invitational, never imperative) ----
+  const VOICES = {
+    start: "The Exosoma stirs. It has been fractured for a long time. It is waiting for a Soma to carry its lost rhythm.",
+    breathe: "The Chorus is waiting, if you wish to join. Breathe with the world — let your breath find its rhythm.",
+    entrained: "Your breath has found the world's rhythm. The Exosoma calms. Light warms. You can hear it breathing with you.",
+    spark: "The Chorus holds the door, but only a Spark can light the way. If you wish, strike the Spark — let your heart quicken, and open what the calm cannot.",
+    spark_ready: "The Spark is ready. A path lies ahead that only divergence can open. It is yours to take, if you wish.",
+    ritual: "The Resonance is near. A Ritual awaits — a shared act of restoration. The world is ready to heal, if you are.",
+    ritual_done: "The Ritual is complete. The Exosoma breathes again. Your Fragment has grown.",
+    dysregulated: "The world is fractured, and it shows you what it looks like from where you are. It does not blame you. It recognizes you.",
+    oura: "The ring remembers your body. The world listens to what it has felt.",
+  };
+
+  function say(text) {
+    voice.innerHTML = text;
+    voice.style.opacity = 0;
+    requestAnimationFrame(() => { voice.style.opacity = 1; });
+  }
+
+  function log(msg) {
+    logEl.innerHTML = msg + '<br>' + logEl.innerHTML;
+    if (logEl.children.length > 4) logEl.removeChild(logEl.lastChild);
+  }
+
+  // ---- World rendering ----
+  function setState(s) {
+    state = s;
+    world.className = '';
+    world.classList.add(s);
+    statePill.className = '';
+    statePill.textContent = s === STATE.ENTRAINED ? 'Entrained' : s === STATE.DIVERGENT ? 'Divergent' : 'Dysregulated';
+    statePill.classList.add(s);
+    core.classList.toggle('spark', s === STATE.DIVERGENT);
+  }
+
+  // Drift motes
+  function spawnMotes() {
+    for (let i = 0; i < 14; i++) {
+      const m = document.createElement('div');
+      m.className = 'mote';
+      m.style.left = (Math.random() * 100) + '%';
+      m.style.top = (Math.random() * 100) + '%';
+      m.style.width = m.style.height = (2 + Math.random() * 5) + 'px';
+      m.style.animation = `drift ${20 + Math.random() * 30}s linear infinite`;
+      world.appendChild(m);
+    }
+  }
+  const style = document.createElement('style');
+  style.textContent = `@keyframes drift { from { transform: translate(0,0); opacity:0.1; } 50% { opacity:0.3; } to { transform: translate(40px,-60px); opacity:0.1; } }`;
+  document.head.appendChild(style);
+
+  // The world's heartbeat — pulses the core
+  function heartbeat() {
+    const period = 60000 / worldBPM;
+    core.style.transition = `transform ${period/2}ms ease, opacity ${period/2}ms ease`;
+    core.style.transform = 'scale(1.15)';
+    core.style.opacity = '0.7';
+    setTimeout(() => {
+      core.style.transform = 'scale(0.9)';
+      core.style.opacity = '0.4';
+    }, period/2);
+  }
+  setInterval(heartbeat, 60000 / worldBPM);
+
+  // ---- Breath pacing (Layer 0 core) ----
+  // 4-4-6 pattern: inhale 4s, hold 4s, exhale 6s
+  const BREATH = { inhale: 4000, hold: 4000, exhale: 6000 };
+
+  function startBreath() {
+    if (breathActive) return;
+    breathActive = true;
+    $('btn-breathe').disabled = true;
+    say(VOICES.breathe);
+    breathCycle();
+  }
+
+  function breathCycle() {
+    if (!breathActive) return;
+    // Time-based pacing via setInterval + monotonic clock.
+    // setInterval is throttled (~1s) but still fires in background tabs,
+    // so the breath keeps running even if the user glances away.
+    const t0 = performance.now();
+    const IN = BREATH.inhale, HOLD = BREATH.hold, EX = BREATH.exhale;
+    const CYCLE = IN + HOLD + EX;
+    let lastPhase = '';
+    const timer = setInterval(() => {
+      if (!breathActive) { clearInterval(timer); return; }
+      const t = (performance.now() - t0) % CYCLE;
+      let phase, label, scale, cls;
+      if (t < IN) { phase = 'inhale'; label = 'Inhale'; scale = 1.0; cls = 'inhale'; }
+      else if (t < IN + HOLD) { phase = 'hold'; label = 'Hold'; scale = 1.0; cls = 'inhale'; }
+      else { phase = 'exhale'; label = 'Exhale'; scale = 0.55; cls = 'exhale'; }
+      if (phase !== lastPhase) {
+        lastPhase = phase;
+        breathPhase = phase;
+        breathLabel.textContent = label;
+        breathRing.className = cls;
+        breathRing.style.transition = `transform ${phase === 'exhale' ? EX : IN}ms ease`;
+        breathRing.style.transform = `scale(${scale})`;
+        if (phase === 'exhale') {
+          breathCount++;
+          updatePulse();
+          if (breathCount >= 3 && state !== STATE.ENTRAINED) {
+            setState(STATE.ENTRAINED);
+            say(VOICES.entrained);
+            growFragment();
+            sparkReady = true;
+            $('btn-spark').disabled = false;
+            $('btn-ritual').disabled = false;
+          }
+        }
+      }
+    }, 100);
+  }
+
+  // ---- Spark (divergence) ----
+  function strikeSpark() {
+    if (!sparkReady || ritualActive) return;
+    sparkReady = false;
+    $('btn-spark').disabled = true;
+    setState(STATE.DIVERGENT);
+    say(VOICES.spark);
+    // The Spark opens a path — a brief activation, then the world settles
+    let quicken = 0;
+    const spike = setInterval(() => {
+      quicken++;
+      playerBPM = 60 + quicken * 6;
+      updatePulse();
+      if (quicken >= 6) {
+        clearInterval(spike);
+        setTimeout(() => {
+          playerBPM = 60;
+          setState(STATE.ENTRAINED);
+          say("The Spark has lit the way. The path is open. The world settles, and your breath returns to its rhythm.");
+          sparkReady = true;
+          $('btn-spark').disabled = false;
+        }, 1500);
+      }
+    }, 400);
+  }
+
+  // ---- Ritual (set-piece) ----
+  function startRitual() {
+    if (ritualActive) return;
+    ritualActive = true;
+    $('ritual-screen').classList.remove('hidden');
+    $('btn-ritual').disabled = true;
+    ritualCycle = 0;
+    say(VOICES.ritual);
+    ritualStep();
+  }
+
+  function ritualStep() {
+    if (!ritualActive) return;
+    const core = $('ritual-core');
+    const prog = $('ritual-progress');
+    const IN = 4000, EX = 6000, CYCLE = IN + EX;
+    const t0 = performance.now();
+    let lastPhase = '';
+    const timer = setInterval(() => {
+      if (!ritualActive) { clearInterval(timer); return; }
+      const t = (performance.now() - t0) % CYCLE;
+      const phase = t < IN ? 'inhale' : 'exhale';
+      if (phase !== lastPhase) {
+        lastPhase = phase;
+        if (phase === 'inhale') {
+          ritualCycle++;
+          prog.textContent = `Cycle ${ritualCycle} of 5`;
+          core.textContent = 'Inhale';
+          core.className = 'ritual-core inhale';
+          core.style.transition = `transform ${IN}ms ease`;
+          core.style.transform = 'scale(1.0)';
+        } else {
+          core.textContent = 'Exhale';
+          core.className = 'ritual-core exhale';
+          core.style.transition = `transform ${EX}ms ease`;
+          core.style.transform = 'scale(0.5)';
+        }
+      }
+      if (ritualCycle >= 5 && phase === 'exhale' && (performance.now() - t0) % CYCLE > EX - 200) {
+        clearInterval(timer);
+        ritualComplete();
+      }
+    }, 100);
+  }
+
+  function ritualComplete() {
+    ritualActive = false;
+    $('ritual-screen').classList.add('hidden');
+    setState(STATE.ENTRAINED);
+    say(VOICES.ritual_done);
+    growFragment();
+    growFragment();
+    sparkReady = true;
+    $('btn-spark').disabled = false;
+    $('btn-ritual').disabled = false;
+    log('The Ritual of Resonance is complete. The Exosoma breathes again.');
+  }
+
+  // ---- Fragment ----
+  const FRAGMENT_NAMES = ['I', 'II', 'III', 'IV', 'V'];
+  function growFragment() {
+    if (fragment < 5) {
+      fragment++;
+      fragmentLevel.textContent = FRAGMENT_NAMES[fragment - 1];
+      log('Your Fragment has grown. It remembers more of the Exosoma\'s lost song.');
+    }
+  }
+
+  // ---- Pulse readout ----
+  function updatePulse() {
+    const src = ouraMode === 'oura' && ouraHR ? `Oura ${ouraHR} bpm` : `felt ${playerBPM} bpm`;
+    pulseReadout.innerHTML = `The world beats at <span class="val">${worldBPM} bpm</span> · your pulse: <span class="val">${src}</span>`;
+  }
+
+  // ============================================================
+  // LAYER 1 — Oura Ring integration
+  // ============================================================
+  // Oura Cloud API v2. Data is NOT real-time: ring → phone → cloud → API.
+  // Heart rate arrives in ~5-minute samples. Webhooks fire ~30s after sync.
+  // Personal Access Tokens deprecated Dec 2025 — requires OAuth2 app.
+  // Endpoint: GET https://api.ouraring.com/v2/usercollection/heartrate?start_datetime=...&end_datetime=...
+  // Scope: heartrate (Gen 3+)
+
+  const OURA_API = 'https://api.ouraring.com/v2/usercollection';
+
+  async function connectOura() {
+    const token = $('oura-token').value.trim();
+    const status = $('oura-status');
+    if (!token) {
+      status.className = 'warn'; status.textContent = 'Enter an access token to connect the ring.';
+      return;
+    }
+    status.className = ''; status.textContent = 'Connecting to the ring...';
+    try {
+      // Fetch the most recent heart rate sample
+      const now = new Date();
+      const start = new Date(now.getTime() - 60 * 60 * 1000).toISOString(); // last hour
+      const res = await fetch(`${OURA_API}/heartrate?start_datetime=${encodeURIComponent(start)}&end_datetime=${encodeURIComponent(now.toISOString())}`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (!res.ok) {
+        const err = await res.text();
+        throw new Error(`HTTP ${res.status}: ${err.slice(0, 120)}`);
+      }
+      const data = await res.json();
+      const samples = data.data || [];
+      if (samples.length === 0) {
+        status.className = 'warn';
+        status.textContent = 'Connected, but no heart rate samples in the last hour. Sync your ring in the Oura app, then retry.';
+        ouraConnected = true;
+        ouraMode = 'oura';
+        $('oura-mode').textContent = 'Oura (no recent data)';
+        return;
+      }
+      // Use the most recent sample
+      const latest = samples[samples.length - 1];
+      ouraHR = latest.bpm;
+      ouraLastSync = new Date(latest.timestamp).toLocaleTimeString();
+      ouraConnected = true;
+      ouraMode = 'oura';
+      playerBPM = ouraHR;
+      $('oura-hr').textContent = ouraHR + ' bpm';
+      $('oura-sync').textContent = ouraLastSync;
+      $('oura-mode').textContent = 'Oura';
+      status.className = 'ok';
+      status.textContent = `Connected. The world listens to your ring (last synced ${ouraLastSync}).`;
+      setState(STATE.ENTRAINED);
+      say(VOICES.oura);
+      updatePulse();
+      log('Oura ring connected. The world now listens to your body.');
+    } catch (e) {
+      status.className = 'err';
+      status.textContent = 'Could not reach the ring: ' + e.message;
+      log('Oura connection failed: ' + e.message);
+    }
+  }
+
+  // ---- Wire up ----
+  $('btn-begin').addEventListener('click', () => {
+    $('intro-screen').classList.add('hidden');
+    spawnMotes();
+    setState(STATE.DYSREGULATED);
+    updatePulse();
+    log('You have entered the Exosoma. The world is fractured, and it is waiting.');
+  });
+  $('btn-breathe').addEventListener('click', startBreath);
+  $('btn-spark').addEventListener('click', strikeSpark);
+  $('btn-ritual').addEventListener('click', startRitual);
+  $('btn-ritual-exit').addEventListener('click', () => {
+    ritualActive = false;
+    $('ritual-screen').classList.add('hidden');
+  });
+  $('btn-oura').addEventListener('click', () => $('oura-panel').classList.toggle('open'));
+  $('btn-oura-connect').addEventListener('click', connectOura);
+
+  // Initial
+  updatePulse();
+  </script>
+</body>
+</html>
