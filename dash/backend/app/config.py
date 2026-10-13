@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     cors_origins: str = ("http://localhost:5173,http://127.0.0.1:5173,"
                          "http://localhost:5174,http://127.0.0.1:5174,"
                          "http://localhost:5177,http://127.0.0.1:5177,"
-                         "http://192.168.1.165:5177")
+                         "http://192.168.1.165:5177,http://10.1.0.165:5177")
 
     # Rate limiting (per-IP+route window).
     rate_limit_per_minute: int = 120

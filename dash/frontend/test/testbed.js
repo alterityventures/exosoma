@@ -613,8 +613,13 @@ const Breath = {
 
 /* Session save: real labeled telemetry to the backend; local fallback. */
 function apiBase(){
-  // Allow an explicit override, else default to the local dashboard backend.
-  return (localStorage.getItem("EXO_API_BASE") || "http://127.0.0.1:8000").replace(/\/$/, "");
+  // Allow an explicit override, else derive from the page origin so the
+  // phone hits the same host+protocol it loaded the page from (LAN IP
+  // changes shouldn't need re-setting localStorage on every device).
+  const override = localStorage.getItem("EXO_API_BASE");
+  if (override) return override.replace(/\/$/, "");
+  if (location.hostname) return `${location.protocol}//${location.hostname}:8000`;
+  return "http://127.0.0.1:8000";
 }
 // Rolling telemetry history for the session snapshot (HRV window + breath).
 // _sessionStart uses performance.now()'s timebase (ms since page load), NOT
