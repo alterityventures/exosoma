@@ -20,4 +20,7 @@ data/
 .env
 
 # OS
-.DS_Store
+.DS_Storebackups/
+*.zip.age
+backups/
+*.zip.age
