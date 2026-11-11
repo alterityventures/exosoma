@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core.registry import LOGGER  # noqa: E402
 from core.model import SlidingModel  # noqa: E402
 from core.policy import SimplePolicy  # noqa: E402
+from core.safety import SafetyGate  # noqa: E402
 from core.types import EventBus, StateEstimate  # noqa: E402
 from regulate.outputs import LoggingOutput  # noqa: E402
 from sense.simulator import SimulatedSense  # noqa: E402
@@ -95,7 +96,8 @@ _ARG_H10_B = ""
 
 def main(duration_s: float = 95.0, source: str = "sim", narrate: bool = False,
          sessions_dir: str | None = None, label: str | None = None,
-         binaural_dir: str | None = None) -> None:
+         binaural_dir: str | None = None, layer: int = 0,
+         facilitated: bool = False, gate_cooldown_s: float = 0.0) -> None:
     bus = EventBus()
     observed: list[StateEstimate] = []
     session_id = f"{SOURCE_ID}-{int(time.time())}"  # unique per run
@@ -113,12 +115,20 @@ def main(duration_s: float = 95.0, source: str = "sim", narrate: bool = False,
     model = SlidingModel(SOURCE_ID, bus, window=12)
     # POLICY decides a RegulateCommand per StateEstimate
     policy = SimplePolicy(SOURCE_ID)
+    # SAFETY GATE — deterministic allowlist, intensity clamp, cooldown, opt-out
+    gate = SafetyGate(
+        layer=layer,
+        facilitated=facilitated or source == "h10-dyad",
+        min_interval_s=gate_cooldown_s,
+    )
 
-    # bridge policy onto the bus (policy is plain, so subscribe it manually)
+    # bridge policy -> safety gate -> bus
     def on_state(est: StateEstimate) -> None:
         cmd = policy.decide(est)
         if cmd is not None:
-            bus.publish(cmd)
+            gated = gate.evaluate(cmd)
+            if gated is not None:
+                bus.publish(gated)
 
     bus.subscribe(StateEstimate, on_state)
 
@@ -160,8 +170,9 @@ def main(duration_s: float = 95.0, source: str = "sim", narrate: bool = False,
             # Persist the delivered line so the store pairs (what the user was
             # given) with their self-report label (how it landed).
             if store is not None:
+                obs = cmd.observed_state if cmd.observed_state is not None else cmd.target_state
                 store.record_narrative(
-                    cmd.target_state.value if cmd.target_state else "settled",
+                    obs.value if obs else "settled",
                     text, generated=generated, command_id=cmd.command_id,
                 )
         narrator.on_text = _on_narrative
@@ -195,10 +206,13 @@ def main(duration_s: float = 95.0, source: str = "sim", narrate: bool = False,
             agree, total, pct = sync
             print(f"    synchrony: bands agree on {agree}/{total} "
                   f"co-estimates ({pct:.0%})")
-    print(f"\n=== REGULATE OUTPUTS ({len(output.log)} commands) ===")
+    gate_stats = gate.summary()
+    print(f"\n=== REGULATE OUTPUTS ({len(output.log)} commands; "
+          f"gate allowed={gate_stats['allowed']} clamped={gate_stats['clamped']} blocked={gate_stats['blocked']}) ===")
     for cmd in output.log[:8]:
-        print(f"  {cmd.modality.value:>16}  intensity={cmd.intensity:.2f}  "
-              f"dur={cmd.duration_s:.0f}s  target={cmd.target_state.value if cmd.target_state else '-'}")
+        obs_label = cmd.observed_state.value if cmd.observed_state else "-"
+        print(f"  [{cmd.source_id}] {cmd.modality.value:>16}  intensity={cmd.intensity:.2f}  "
+              f"dur={cmd.duration_s:.0f}s  observed={obs_label}  target={cmd.target_state.value if cmd.target_state else '-'}")
     if narrate:
         print(f"\n=== NARRATIVE ({len(narrative)} lines, {MODEL}) ===")
         print(f"  (instant template + guardrailed enrichment; "
@@ -255,13 +269,19 @@ if __name__ == "__main__":
     parser.add_argument("--h10-b", default=None, metavar="ADDR",
                         help="dyad: device address of strap B (client); see tools/scan_h10s.py")
     parser.add_argument("--narrate", action="store_true",
-                        help="attach local LLM (gemma4:12b) narrative voice")
+                        help="attach local LLM (gemma3:4b) narrative voice")
     parser.add_argument("--sessions", default=None, metavar="DIR",
                         help="record session to SQLite in DIR (labels dataset)")
     parser.add_argument("--label", default=None, metavar="\"...\"",
                         help="attach a self-report label to the session (needs --sessions)")
     parser.add_argument("--binaural", default=None, metavar="DIR",
                         help="emit binaural-entrainment .wav files into DIR")
+    parser.add_argument("--layer", type=int, default=0, choices=[0, 1, 2, 3, 4],
+                        help="hardware/safety layer for SafetyGate allowlist (default: 0)")
+    parser.add_argument("--facilitated", action="store_true",
+                        help="enable facilitated session mode in SafetyGate")
+    parser.add_argument("--gate-cooldown", type=float, default=0.0, metavar="SEC",
+                        help="SafetyGate per-(wearer, modality) cooldown in seconds (default: 0)")
     args = parser.parse_args()
     _ARG_H10_A = args.h10_a or ""
     _ARG_H10_B = args.h10_b or ""
@@ -271,4 +291,5 @@ if __name__ == "__main__":
     _os.environ.setdefault("H10_B", _ARG_H10_B)
     main(args.duration, source=args.source, narrate=args.narrate,
          sessions_dir=args.sessions, label=args.label,
-         binaural_dir=args.binaural)
+         binaural_dir=args.binaural, layer=args.layer,
+         facilitated=args.facilitated, gate_cooldown_s=args.gate_cooldown)

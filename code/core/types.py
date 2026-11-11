@@ -100,12 +100,18 @@ class RegulateCommand:
     The system decides *which* modality and *what target*; the adapter decides
     *how* (hardware protocol). This is the seam that keeps Exosoma the "brain"
     and the devices the actors.
+
+    `observed_state` carries the classified band that triggered this command
+    (e.g. DYSREGULATED), distinct from `target_state` (the desired destination,
+    typically SETTLED) so downstream safety gates and narrators never confuse
+    where the user *is* with where the intervention invites them to go.
     """
     source_id: str
     modality: REGULATE_MODALITIES = REGULATE_MODALITIES.NONE
     intensity: float = 0.0           # 0..1
     duration_s: float = 0.0
     target_state: Optional[NERVOUS_STATES] = None
+    observed_state: Optional[NERVOUS_STATES] = None
     params: Dict[str, Any] = field(default_factory=dict)
     timestamp: float = field(default_factory=time.time)
     command_id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])

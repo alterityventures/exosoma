@@ -32,8 +32,9 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set, Tuple
 
 from core.registry import LOGGER
 from core.types import EventBus, OutputDevice, RegulateCommand
@@ -98,29 +99,66 @@ class NarrativeOutput(OutputDevice):
     def __init__(self, device_id: str, bus: EventBus,
                  model: str = MODEL,
                  base: str = OLLAMA_BASE,
-                 timeout_s: float = 8.0) -> None:
+                 timeout_s: float = 8.0,
+                 cooldown_s: float = 15.0) -> None:
         super().__init__(device_id, bus)
         self.model = model
         self.base = base
         self.timeout_s = timeout_s
+        self.cooldown_s = max(0.0, float(cooldown_s))
         # on_text(text, cmd, generated) — generated False = deterministic
         # template (instantaneous), True = LLM-enriched (guardrail-passed).
         self.on_text: Optional[Any] = None
         self._llm_blocked = 0   # count of guardrail rejections (for diagnostics)
+        self._llm_calls = 0     # count of attempted LLM enrichments (for diagnostics/tests)
+        self._lock = threading.Lock()
+        # source_id -> (state, last_emitted_ts)
+        self._last_emitted: Dict[str, Tuple[str, float]] = {}
+        # Single-flight guard: at most one async LLM call per wearer at a time.
+        self._inflight: Set[str] = set()
+
+    @staticmethod
+    def _effective_state(cmd: RegulateCommand) -> str:
+        """Read the user's current classified state (`observed_state`), falling
+        back to `target_state` only for legacy callers that omit `observed_state`."""
+        obs = cmd.observed_state if cmd.observed_state is not None else cmd.target_state
+        return obs.value if obs is not None else "settled"
 
     def apply(self, cmd: RegulateCommand) -> None:
         """Never block the loop: emit the deterministic template synchronously,
         then enrich on a worker thread if-and-only-if appropriate."""
-        state = cmd.target_state.value if cmd.target_state else "settled"
+        state = self._effective_state(cmd)
+        src = cmd.source_id or self.device_id
+        now = time.monotonic()
+
+        with self._lock:
+            prev = self._last_emitted.get(src)
+            # Suppress identical-state chatter within cooldown_s; any state
+            # transition (especially into dysregulated) always speaks immediately.
+            if (
+                self.cooldown_s > 0.0
+                and prev is not None
+                and prev[0] == state
+                and (now - prev[1]) < self.cooldown_s
+            ):
+                return
+            self._last_emitted[src] = (state, now)
+
         # 1) Immediate, deterministic emission — the loop never waits on a model.
         self._emit_template(cmd, state)
         # 2) Enrichment: only for calm/sustain states (never dysregulated, where
         #    latency + drift are unacceptable). Skipped entirely for DYSREGULATED.
         if state == "dysregulated":
             return
+
+        with self._lock:
+            if src in self._inflight:
+                return
+            self._inflight.add(src)
+
         threading.Thread(
-            target=self._enrich_async, args=(cmd, state), daemon=True,
-            name="narrative",
+            target=self._enrich_async, args=(cmd, state, src), daemon=True,
+            name=f"narrative-{src}",
         ).start()
 
     # -- deterministic template -------------------------------------------- #
@@ -138,20 +176,26 @@ class NarrativeOutput(OutputDevice):
                 pass  # a UI callback must not break the loop
 
     # -- LLM enrichment (guardrailed) --------------------------------------- #
-    def _enrich_async(self, cmd: RegulateCommand, state: str) -> None:
+    def _enrich_async(self, cmd: RegulateCommand, state: str, src: str) -> None:
         try:
-            line = self._render(cmd)
-        except Exception as e:
-            LOGGER.warning("narrative LLM failed (%s); keeping template", e)
-            return
-        if self._passes_guard(line):
-            LOGGER.info("narrative[%s] state=%s enriched -> %s",
-                        self.device_id, state, line)
-            self._push(line, cmd, generated=True)
-        else:
-            self._llm_blocked += 1
-            LOGGER.info("narrative guardrail blocked (count=%d): %r",
-                        self._llm_blocked, line)
+            with self._lock:
+                self._llm_calls += 1
+            try:
+                line = self._render(cmd)
+            except Exception as e:
+                LOGGER.warning("narrative LLM failed (%s); keeping template", e)
+                return
+            if self._passes_guard(line):
+                LOGGER.info("narrative[%s] state=%s enriched -> %s",
+                            self.device_id, state, line)
+                self._push(line, cmd, generated=True)
+            else:
+                self._llm_blocked += 1
+                LOGGER.info("narrative guardrail blocked (count=%d): %r",
+                            self._llm_blocked, line)
+        finally:
+            with self._lock:
+                self._inflight.discard(src)
 
     @staticmethod
     def _passes_guard(text: str) -> bool:
@@ -173,12 +217,13 @@ class NarrativeOutput(OutputDevice):
         return True
 
     def _render(self, cmd: RegulateCommand) -> str:
-        state = cmd.target_state.value if cmd.target_state else "settled"
+        state = self._effective_state(cmd)
+        target = cmd.target_state.value if cmd.target_state else "settled"
         modality = cmd.modality.value
         user = (
-            f"The classifier reads the user as '{state}' and we will "
-            f"gently offer '{modality}'. Write the narrative line (no "
-            f"imperatives, no clinical terms, 2 sentences max)."
+            f"The classifier reads the user's current state as '{state}' and we will "
+            f"gently offer '{modality}' toward '{target}'. Write the narrative line "
+            f"(no imperatives, no clinical terms, 2 sentences max)."
         )
         payload = {
             "model": self.model,

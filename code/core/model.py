@@ -174,13 +174,16 @@ class SlidingModel(StateModel):
     # The Muse headband emits band powers as named metrics. When the autonomic
     # signals are ambiguous or absent (partial-signal tolerance), an EEG state
     # can disambiguate: alpha dominance over high-frequency bands is a classic
-    # relaxed/resting signature (eyes-closed calm), so we treat it as supporting
-    # SETTLED. This is a conservative prior, not a strong classifier.
+    # relaxed/resting signature (eyes-closed calm), whereas pronounced beta
+    # dominance (>2.5x alpha) indicates elevated cortical arousal -> ACTIVATED.
+    # Conservative default: ambiguous ratios remain SETTLED, never DYSREGULATED.
     def _eeg_maybe_settled(self, feats: Dict[str, float]) -> NERVOUS_STATES:
         a = feats.get("eeg_alpha")
         b = feats.get("eeg_beta")
         if a is None or b is None:
             return NERVOUS_STATES.SETTLED
-        if a > 0 and a > 2.0 * b:  # alpha dominant vs beta -> relaxed
+        if a > 0 and a >= 1.5 * b:  # alpha dominant vs beta -> relaxed
             return NERVOUS_STATES.SETTLED
-        return NERVOUS_STATES.SETTLED  # not confident; do not elevate
+        if b > 0 and a >= 0 and b > 2.5 * max(a, 1e-6):
+            return NERVOUS_STATES.ACTIVATED
+        return NERVOUS_STATES.SETTLED  # balanced / low confidence; do not elevate

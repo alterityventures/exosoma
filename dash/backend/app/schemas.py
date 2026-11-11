@@ -5,7 +5,14 @@ before it touches the store, so the service layer rejects malformed input early.
 """
 from __future__ import annotations
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from typing import Any
+
+from pydantic import BaseModel, EmailStr, Field
+
+_VALID_MODALITIES = {
+    "breath", "movement", "electrical_tvns", "vibrotactile", "vibro_breath",
+    "visual_bilateral", "auditory", "auditory_entrainment", "tacs", "haptic", "none",
+}
 
 
 class LoginRequest(BaseModel):
@@ -46,9 +53,9 @@ class UserListResponse(BaseModel):
 
 
 class UserUpdate(BaseModel):
-    """Fields an end-user may update about themselves; or an admin editing a
-    user. All optional; only provided fields change."""
+    """Fields an admin may update on a user. All optional; only provided fields change."""
     name: str | None = Field(default=None, max_length=120)
+    role: str | None = Field(default=None, pattern=r"^(admin|facilitator|user)$")
     status: str | None = Field(default=None, pattern=r"^(active|inactive)$")
     hrv: float | None = Field(default=None, ge=0, le=200)
     eda: float | None = Field(default=None, ge=0, le=20)
@@ -56,9 +63,13 @@ class UserUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
 
 
-class SelfUpdate(UserUpdate):
+class SelfUpdate(BaseModel):
     """End-users may not change their own role/status/notes via this path —
     those are admin concerns."""
+    name: str | None = Field(default=None, max_length=120)
+    hrv: float | None = Field(default=None, ge=0, le=200)
+    eda: float | None = Field(default=None, ge=0, le=20)
+    hr: float | None = Field(default=None, ge=0, le=250)
 
 
 class HealthResponse(BaseModel):
@@ -67,10 +78,10 @@ class HealthResponse(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
-# Phone testbed session ingest
+# Phone testbed session ingest & unified review/export
 # --------------------------------------------------------------------------- #
 class PhoneFrame(BaseModel):
-    """One HR/HRV sample from the phone testbed (finger-on-camera PPG)."""
+    """One HR/HRV sample from the phone testbed (finger-on-camera PPG or BLE)."""
     ts: float = Field(..., ge=0)
     hr: float | None = Field(default=None, ge=0, le=250)
     hrv_rmssd: float | None = Field(default=None, ge=0, le=200)
@@ -90,3 +101,53 @@ class PhoneSession(BaseModel):
 class PhoneSessionResponse(BaseModel):
     session_id: str
     detail: str = "saved"
+
+
+class SessionSummary(BaseModel):
+    id: str
+    user_id: str | None = None
+    source: str
+    started_at: float
+    ended_at: float
+    band: str
+    narrative: str
+    self_report: str
+    frame_count: int
+
+
+class SessionListResponse(BaseModel):
+    sessions: list[SessionSummary]
+    total: int
+
+
+class CanonicalExportResponse(BaseModel):
+    schema_version: int = 1
+    sessions: list[dict[str, Any]]
+    total: int
+
+
+# --------------------------------------------------------------------------- #
+# Facilitator SafetyGate override
+# --------------------------------------------------------------------------- #
+class SafetyOverrideUpdate(BaseModel):
+    halted: bool = False
+    halt_reason: str = Field(default="", max_length=200)
+    max_intensity: float | None = Field(default=None, ge=0.0, le=1.0)
+    allowed_modalities: list[str] | None = Field(default=None, max_length=20)
+
+    def validated_modalities(self) -> list[str] | None:
+        if self.allowed_modalities is None:
+            return None
+        bad = [m for m in self.allowed_modalities if m not in _VALID_MODALITIES]
+        if bad:
+            raise ValueError(f"unknown modalities: {bad}")
+        return list(dict.fromkeys(self.allowed_modalities))
+
+
+class SafetyOverrideView(BaseModel):
+    halted: bool
+    halt_reason: str
+    max_intensity: float | None = None
+    allowed_modalities: list[str] | None = None
+    updated_by: str | None = None
+    updated_at: float

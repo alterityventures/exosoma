@@ -1,9 +1,9 @@
 """Exosoma dash — SQLite datastore.
 
-A durable, transactional store behind the routes. Holds users and
-refresh tokens. Refresh tokens are stored as SHA-256 hashes (opaque
-random strings are never kept in plaintext); rotation + reuse-detection
-are handled in security.py / main.py.
+A durable, transactional store behind the routes. Holds users, refresh tokens,
+labeled phone sessions, and facilitator safety overrides. Refresh tokens are
+stored as SHA-256 hashes (opaque random strings are never kept in plaintext);
+rotation + reuse-detection are handled in security.py / main.py.
 
 The routes depend only on the methods here; swap the engine (Postgres)
 by re-implementing these same methods.
@@ -11,13 +11,14 @@ by re-implementing these same methods.
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import sqlite3
 import threading
 import time
 from pathlib import Path
 
-from .config import get_settings
+CANONICAL_SCHEMA_VERSION = 1
 
 
 def _connect(path: str) -> sqlite3.Connection:
@@ -33,7 +34,7 @@ CREATE TABLE IF NOT EXISTS users (
     id            TEXT PRIMARY KEY,
     email         TEXT NOT NULL UNIQUE,
     name          TEXT NOT NULL,
-    role          TEXT NOT NULL CHECK (role IN ('admin','user')),
+    role          TEXT NOT NULL CHECK (role IN ('admin','facilitator','user')),
     password_hash TEXT NOT NULL,
     status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
     hrv           REAL NOT NULL DEFAULT 42.0,
@@ -54,8 +55,8 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 CREATE INDEX IF NOT EXISTS idx_refresh_user ON refresh_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_refresh_hash ON refresh_tokens(token_hash);
 
--- Labeled test sessions from the phone testbed (finger-PPG → band → self-report).
--- THE labeled training set for the personal model.
+-- Labeled test sessions from the phone testbed (finger-PPG / BLE -> band -> self-report).
+-- Unified via export_canonical_sessions() with code/store/session_store.py.
 CREATE TABLE IF NOT EXISTS phone_test_sessions (
     id           TEXT PRIMARY KEY,
     user_id      TEXT REFERENCES users(id),
@@ -69,7 +70,52 @@ CREATE TABLE IF NOT EXISTS phone_test_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_pts_user ON phone_test_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_pts_band ON phone_test_sessions(band);
+
+-- Facilitator safety override state (single singleton row id='global').
+CREATE TABLE IF NOT EXISTS safety_overrides (
+    id                 TEXT PRIMARY KEY,
+    halted             INTEGER NOT NULL DEFAULT 0,
+    halt_reason        TEXT NOT NULL DEFAULT '',
+    max_intensity      REAL,
+    allowed_modalities TEXT,              -- JSON list of modality strings, or NULL
+    updated_by         TEXT,
+    updated_at         REAL NOT NULL
+);
 """
+
+
+def _migrate_users_role_check(conn: sqlite3.Connection) -> None:
+    """Upgrade pre-existing `users` table if its CHECK constraint lacks 'facilitator'."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+    ).fetchone()
+    if row is None or "'facilitator'" in (row[0] or ""):
+        return
+    conn.execute("PRAGMA foreign_keys=OFF;")
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE users_new (
+                id            TEXT PRIMARY KEY,
+                email         TEXT NOT NULL UNIQUE,
+                name          TEXT NOT NULL,
+                role          TEXT NOT NULL CHECK (role IN ('admin','facilitator','user')),
+                password_hash TEXT NOT NULL,
+                status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
+                hrv           REAL NOT NULL DEFAULT 42.0,
+                eda           REAL NOT NULL DEFAULT 1.2,
+                hr            REAL NOT NULL DEFAULT 68.0,
+                notes         TEXT NOT NULL DEFAULT ''
+            );
+            INSERT INTO users_new (id,email,name,role,password_hash,status,hrv,eda,hr,notes)
+                SELECT id,email,name,role,password_hash,status,hrv,eda,hr,notes FROM users;
+            DROP TABLE users;
+            ALTER TABLE users_new RENAME TO users;
+            """
+        )
+        conn.commit()
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON;")
 
 
 class _Row(dict):
@@ -96,6 +142,7 @@ class SQLiteStore:
         self._conn = _connect(path)
         with self._lock:
             self._conn.executescript(_SCHEMA)
+            _migrate_users_role_check(self._conn)
             self._conn.commit()
 
     # ------------------------------------------------------------------ #
@@ -131,9 +178,11 @@ class SQLiteStore:
             rows = self._conn.execute("SELECT * FROM users ORDER BY name").fetchall()
             return [_row(_r) for _r in rows]
 
-    def update_user(self, user_id: str, fields: dict) -> dict | None:
+    def update_user(self, user_id: str, fields: dict, allow_role: bool = False) -> dict | None:
         """Update only the provided columns; returns the updated user or None."""
         whitelist = {"name", "status", "hrv", "eda", "hr", "notes"}
+        if allow_role:
+            whitelist.add("role")
         cols = [k for k in fields if k in whitelist and fields[k] is not None]
         if not cols:
             return self.get(user_id)
@@ -185,18 +234,15 @@ class SQLiteStore:
             if row["revoked"] or row["expires_at"] < now:
                 return None
             if row["rotated_by"] is not None:
-                # Token already used once -> rotation reuse. Revoke every token
-                # for this user (theft of a live session).
                 self._conn.execute(
                     "UPDATE refresh_tokens SET revoked=1 WHERE user_id=?", (row["user_id"],))
                 self._conn.commit()
                 return None
 
-            # Rotate: revoke this token, issue a new one, chain them.
             self._conn.execute(
                 "UPDATE refresh_tokens SET revoked=1 WHERE id=?", (row["id"],))
             new_token = self.generate_token()
-            cur = self._conn.execute(
+            self._conn.execute(
                 "INSERT INTO refresh_tokens(user_id, token_hash, created_at, expires_at, rotated_by) VALUES(?,?,?,?,?)",
                 (row["user_id"], self._hash_token(new_token), now,
                  now + ttl_days * 86400, row["id"]))
@@ -210,7 +256,7 @@ class SQLiteStore:
             self._conn.commit()
 
     # ------------------------------------------------------------------ #
-    # Phone testbed sessions (the labeled training set)
+    # Phone testbed sessions & canonical ML export
     # ------------------------------------------------------------------ #
     def save_phone_session(self, session_id: str, user_id: str | None, source: str,
                            started_at: float, ended_at: float, band: str,
@@ -224,6 +270,150 @@ class SQLiteStore:
                  narrative, self_report, frames_json))
             self._conn.commit()
 
+    def list_phone_sessions(self, user_id: str | None = None, limit: int = 100) -> list[dict]:
+        """Return recent session summaries (optionally scoped to one user_id)."""
+        limit = max(1, min(1000, int(limit)))
+        with self._lock:
+            if user_id is not None:
+                rows = self._conn.execute(
+                    "SELECT id, user_id, source, started_at, ended_at, band, "
+                    "narrative, self_report, frames_json "
+                    "FROM phone_test_sessions WHERE user_id=? "
+                    "ORDER BY started_at DESC LIMIT ?",
+                    (user_id, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT id, user_id, source, started_at, ended_at, band, "
+                    "narrative, self_report, frames_json "
+                    "FROM phone_test_sessions "
+                    "ORDER BY started_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            raw_frames = json.loads(d.pop("frames_json") or "[]")
+            d["frame_count"] = len(raw_frames)
+            out.append(d)
+        return out
+
+    def export_canonical_sessions(self, user_id: str | None = None) -> list[dict]:
+        """Export sessions in the unified `schema_version = 1` shape shared with
+        `code/store/session_store.py::SessionStore.export_canonical_sessions`."""
+        with self._lock:
+            if user_id is not None:
+                rows = self._conn.execute(
+                    "SELECT id, user_id, source, started_at, ended_at, band, "
+                    "narrative, self_report, frames_json "
+                    "FROM phone_test_sessions WHERE user_id=? ORDER BY started_at ASC",
+                    (user_id,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT id, user_id, source, started_at, ended_at, band, "
+                    "narrative, self_report, frames_json "
+                    "FROM phone_test_sessions ORDER BY started_at ASC",
+                ).fetchall()
+
+        records = []
+        for r in rows:
+            raw_frames = json.loads(r["frames_json"] or "[]")
+            src = r["source"] or "phone-testbed"
+            st = float(r["started_at"])
+            et = float(r["ended_at"])
+            frames = [
+                {
+                    "ts": float(rf.get("ts", st)),
+                    "seq": idx + 1,
+                    "source_id": src,
+                    "metrics": {
+                        k: float(rf[k])
+                        for k in ("hr", "hrv_rmssd", "eda", "breath_rate")
+                        if rf.get(k) is not None
+                    },
+                }
+                for idx, rf in enumerate(raw_frames)
+            ]
+            band = r["band"]
+            estimates = [{
+                "ts": et,
+                "source_id": src,
+                "band": band,
+                "confidence": 1.0,
+                "values": {},
+            }] if band else []
+            narratives = [{
+                "ts": et,
+                "state": band or "settled",
+                "generated": False,
+                "text": r["narrative"],
+                "command_id": None,
+            }] if r["narrative"] else []
+            records.append({
+                "schema_version": CANONICAL_SCHEMA_VERSION,
+                "session_id": r["id"],
+                "source_id": src,
+                "user_id": r["user_id"],
+                "started_at": st,
+                "ended_at": et,
+                "self_report": r["self_report"] or "",
+                "frames": frames,
+                "estimates": estimates,
+                "commands": [],
+                "narrative": narratives,
+            })
+        return records
+
+    # ------------------------------------------------------------------ #
+    # Facilitator safety override state
+    # ------------------------------------------------------------------ #
+    def get_safety_override(self) -> dict:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT halted, halt_reason, max_intensity, allowed_modalities, "
+                "updated_by, updated_at FROM safety_overrides WHERE id='global'"
+            ).fetchone()
+        if row is None:
+            return {
+                "halted": False,
+                "halt_reason": "",
+                "max_intensity": None,
+                "allowed_modalities": None,
+                "updated_by": None,
+                "updated_at": 0.0,
+            }
+        mods = json.loads(row["allowed_modalities"]) if row["allowed_modalities"] else None
+        return {
+            "halted": bool(row["halted"]),
+            "halt_reason": row["halt_reason"] or "",
+            "max_intensity": row["max_intensity"],
+            "allowed_modalities": mods,
+            "updated_by": row["updated_by"],
+            "updated_at": float(row["updated_at"]),
+        }
+
+    def set_safety_override(
+        self,
+        *,
+        halted: bool,
+        halt_reason: str = "",
+        max_intensity: float | None = None,
+        allowed_modalities: list[str] | None = None,
+        updated_by: str | None = None,
+    ) -> dict:
+        now = time.time()
+        mods_json = json.dumps(allowed_modalities) if allowed_modalities is not None else None
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO safety_overrides("
+                "id, halted, halt_reason, max_intensity, allowed_modalities, updated_by, updated_at"
+                ") VALUES('global', ?, ?, ?, ?, ?, ?)",
+                (int(bool(halted)), halt_reason, max_intensity, mods_json, updated_by, now),
+            )
+            self._conn.commit()
+        return self.get_safety_override()
+
 
 _store: SQLiteStore | None = None
 
@@ -231,6 +421,7 @@ _store: SQLiteStore | None = None
 def get_store() -> SQLiteStore:
     global _store
     if _store is None:
+        from .config import get_settings
         settings = get_settings()
         _store = SQLiteStore(settings.sqlite_path)
         _store.seed(

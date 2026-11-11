@@ -267,6 +267,278 @@ def test_dyad_synchrony_helper():
 
 
 # --------------------------------------------------------------------------- #
+# 7. Narrator safety: reads observed_state, blocks LLM on DYSREGULATED, cools down
+# --------------------------------------------------------------------------- #
+def test_narrator_observed_state_and_dysregulated_safety():
+    import time
+    from core.policy import SimplePolicy
+    from regulate.narrator import NarrativeOutput, _TEMPLATES
+
+    bus = EventBus()
+    policy = SimplePolicy("policy-001")
+    # Unreachable port so any accidental LLM call fails fast without network;
+    # cooldown_s=10s tests duplicate suppression AND urgent transition bypass.
+    narr = NarrativeOutput(
+        "narr-t", bus, base="http://127.0.0.1:9", timeout_s=0.05, cooldown_s=10.0
+    )
+    delivered = []
+    narr.on_text = lambda text, cmd, gen: delivered.append((text, cmd, gen))
+
+    # 1) ACTIVATED -> target_state is SETTLED, observed_state is ACTIVATED.
+    #    Must emit the ACTIVATED template (never the SETTLED one).
+    act_cmd = policy.decide(
+        StateEstimate(source_id="h10-b", band=NERVOUS_STATES.ACTIVATED, confidence=0.8)
+    )
+    assert act_cmd is not None
+    assert act_cmd.observed_state == NERVOUS_STATES.ACTIVATED
+    assert act_cmd.target_state == NERVOUS_STATES.SETTLED
+    narr.apply(act_cmd)
+    # Duplicate ACTIVATED within cooldown must be suppressed.
+    narr.apply(act_cmd)
+    assert len(delivered) == 1, f"cooldown failed to suppress duplicate: {delivered}"
+    assert delivered[0][0] in _TEMPLATES["activated"], (
+        f"expected activated template, got {delivered[0][0]!r}"
+    )
+    time.sleep(0.1)  # let background thread finish
+    calls_after_activated = narr._llm_calls
+    assert calls_after_activated == 1, "expected 1 async LLM attempt for activated"
+
+    # 2) Transition to DYSREGULATED -> must bypass cooldown immediately, emit
+    #    the DYSREGULATED template, and make ZERO LLM calls.
+    dys_cmd = policy.decide(
+        StateEstimate(source_id="h10-b", band=NERVOUS_STATES.DYSREGULATED, confidence=0.9)
+    )
+    assert dys_cmd is not None
+    assert dys_cmd.observed_state == NERVOUS_STATES.DYSREGULATED
+    assert dys_cmd.target_state == NERVOUS_STATES.SETTLED
+    narr.apply(dys_cmd)
+    time.sleep(0.1)
+    assert len(delivered) == 2, "transition into dysregulated was blocked by cooldown"
+    assert delivered[1][0] in _TEMPLATES["dysregulated"], (
+        f"expected dysregulated template, got {delivered[1][0]!r}"
+    )
+    assert narr._llm_calls == calls_after_activated, (
+        "SAFETY VIOLATION: NarrativeOutput invoked LLM during DYSREGULATED state"
+    )
+    narr.close()
+
+
+# --------------------------------------------------------------------------- #
+# 8. Dyad policy & store attribution: RegulateCommand carries wearer source_id
+# --------------------------------------------------------------------------- #
+def test_policy_and_store_preserve_wearer_attribution():
+    from core.policy import SimplePolicy
+    from store.session_store import SessionStore
+
+    tmp = Path(tempfile.mkdtemp()) / "attr.db"
+    bus = EventBus()
+    store = SessionStore(bus, tmp, "dyad-rig", "dyad-sess-1")
+    policy = SimplePolicy("policy-singleton")
+
+    est_client = StateEstimate(
+        source_id="h10-b", band=NERVOUS_STATES.DYSREGULATED, confidence=0.85
+    )
+    cmd = policy.decide(est_client)
+    assert cmd is not None
+    assert cmd.source_id == "h10-b", f"expected wearer h10-b, got {cmd.source_id!r}"
+    assert cmd.observed_state == NERVOUS_STATES.DYSREGULATED
+    bus.publish(est_client)
+    bus.publish(cmd)
+
+    cmds = store.session_commands()
+    ests = store.session_estimates()
+    store.close()
+    assert len(cmds) == 1 and cmds[0]["source_id"] == "h10-b"
+    assert cmds[0]["observed_state"] == "dysregulated"
+    assert len(ests) == 1 and ests[0]["source_id"] == "h10-b"
+
+
+# --------------------------------------------------------------------------- #
+# 9. SafetyGate: allowlists, intensity clamps, cooldowns, overrides, Spark exit
+# --------------------------------------------------------------------------- #
+def test_safety_gate_contracts():
+    from core.safety import SafetyGate, detect_coerced_entrainment
+    from core.types import REGULATE_MODALITIES
+
+    # Self-directed Layer 0: blocks tVNS, TACS, and photic bilateral; clamps intensity.
+    g0 = SafetyGate(layer=0, facilitated=False, min_interval_s=5.0)
+    tvns = RegulateCommand(
+        source_id="u1", modality=REGULATE_MODALITIES.ELECTRICAL_TVNS,
+        intensity=0.5, observed_state=NERVOUS_STATES.DYSREGULATED, timestamp=100.0,
+    )
+    assert g0.evaluate(tvns) is None, "tVNS must be blocked in self-directed L0"
+
+    photic = RegulateCommand(
+        source_id="u1", modality=REGULATE_MODALITIES.VISUAL_BILATERAL,
+        intensity=0.5, timestamp=100.0,
+    )
+    assert g0.evaluate(photic) is None, "photic bilateral must be blocked in L0"
+
+    # Dysregulated cap (0.60) tighter than self-directed cap (0.70)
+    breath_hot = RegulateCommand(
+        source_id="u1", modality=REGULATE_MODALITIES.BREATH,
+        intensity=0.95, observed_state=NERVOUS_STATES.ACTIVATED, timestamp=100.0,
+    )
+    approved1 = g0.evaluate(breath_hot)
+    assert approved1 is not None and abs(approved1.intensity - 0.70) < 1e-6
+
+    # Cooldown suppresses duplicate ACTIVATED within 5s, but passes DYSREGULATED escalation!
+    dup = RegulateCommand(
+        source_id="u1", modality=REGULATE_MODALITIES.BREATH,
+        intensity=0.5, observed_state=NERVOUS_STATES.ACTIVATED, timestamp=102.0,
+    )
+    assert g0.evaluate(dup) is None, "cooldown should suppress duplicate same-urgency command"
+
+    escalated = RegulateCommand(
+        source_id="u1", modality=REGULATE_MODALITIES.BREATH,
+        intensity=0.85, observed_state=NERVOUS_STATES.DYSREGULATED, timestamp=103.0,
+    )
+    approved_esc = g0.evaluate(escalated)
+    assert approved_esc is not None, "urgency escalation into DYSREGULATED must bypass cooldown"
+    assert abs(approved_esc.intensity - 0.60) < 1e-6, "DYSREGULATED must clamp to <= 0.60"
+
+    # Sacred opt-out halt blocks everything immediately
+    g0.halt("user_opt_out")
+    assert g0.evaluate(
+        RegulateCommand(source_id="u1", modality=REGULATE_MODALITIES.BREATH, intensity=0.2, timestamp=200.0)
+    ) is None
+    g0.resume()
+
+    # Facilitated Layer 2: allows tVNS, blocks photic bilateral until screened, blocks TACS until L3
+    g2 = SafetyGate(layer=2, facilitated=True, photosensitive_screened=False)
+    assert g2.evaluate(tvns) is not None, "facilitated L2 should permit tVNS"
+    assert g2.evaluate(photic) is None, "unscreened photic bilateral must still be blocked"
+    tactile_bls = RegulateCommand(
+        source_id="u1", modality=REGULATE_MODALITIES.VISUAL_BILATERAL,
+        intensity=0.4, params={"variant": "tactile"},
+    )
+    assert g2.evaluate(tactile_bls) is not None, "tactile bilateral should pass"
+    assert g2.evaluate(
+        RegulateCommand(source_id="u1", modality=REGULATE_MODALITIES.TACS, intensity=0.3)
+    ) is None, "TACS requires Layer 3+"
+
+    # Facilitator override restricts modalities & max_intensity
+    g2.set_facilitator_override(
+        allowed_modalities=[REGULATE_MODALITIES.BREATH], max_intensity=0.25
+    )
+    assert g2.evaluate(tvns) is None
+    capped = g2.evaluate(
+        RegulateCommand(source_id="u1", modality=REGULATE_MODALITIES.BREATH, intensity=0.8)
+    )
+    assert capped is not None and abs(capped.intensity - 0.25) < 1e-6
+
+    # Coerced-entrainment detector & Spark downgrade
+    assert detect_coerced_entrainment(0.85, NERVOUS_STATES.DYSREGULATED)
+    assert detect_coerced_entrainment(0.80, NERVOUS_STATES.ACTIVATED, hrv_delta_ms=-8.0, hr_delta_bpm=7.0)
+    assert not detect_coerced_entrainment(0.85, NERVOUS_STATES.SETTLED, hrv_delta_ms=4.0, hr_delta_bpm=-3.0)
+    g2.clear_facilitator_override()
+    swept = RegulateCommand(
+        source_id="u1", modality=REGULATE_MODALITIES.AUDITORY_ENTRAINMENT,
+        intensity=0.7, observed_state=NERVOUS_STATES.DYSREGULATED,
+        params={"entrain": "alpha_10hz", "coerced_entrainment": True},
+    )
+    spark_cmd = g2.evaluate(swept)
+    assert spark_cmd is not None
+    assert spark_cmd.modality == REGULATE_MODALITIES.BREATH
+    assert spark_cmd.params.get("role_offer") == "spark"
+
+
+# --------------------------------------------------------------------------- #
+# 10. EEG fallback disambiguates pronounced beta arousal vs calm rest
+# --------------------------------------------------------------------------- #
+def test_eeg_fallback_disambiguation():
+    from core.model import SlidingModel
+    bus = EventBus()
+    m = SlidingModel("m", bus, window=4)
+    # Real Muse probe values (alpha=709, beta=1035 -> 1.46x) stay SETTLED
+    assert m._eeg_maybe_settled({"eeg_alpha": 709.0, "eeg_beta": 1035.0}) == NERVOUS_STATES.SETTLED
+    # Pronounced beta dominance (>2.5x alpha) disambiguates to ACTIVATED
+    assert m._eeg_maybe_settled({"eeg_alpha": 200.0, "eeg_beta": 600.0}) == NERVOUS_STATES.ACTIVATED
+    m.close()
+
+
+# --------------------------------------------------------------------------- #
+# 11. Unified session schema & Dash -> SessionStore bridge + role migration
+# --------------------------------------------------------------------------- #
+def test_unified_session_schema_and_dash_bridge():
+    import json
+    import sqlite3
+    from store.session_store import SessionStore
+
+    dash_root = Path(__file__).resolve().parent.parent.parent / "dash" / "backend"
+    sys.path.insert(0, str(dash_root))
+    from app.store import SQLiteStore  # type: ignore
+
+    tmp_dir = Path(tempfile.mkdtemp())
+    dash_db = tmp_dir / "dash.db"
+    loop_db = tmp_dir / "sessions.db"
+
+    # Simulate a legacy dash DB with the old ('admin','user') CHECK constraint
+    legacy = sqlite3.connect(str(dash_db))
+    legacy.execute(
+        "CREATE TABLE users ("
+        "id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, "
+        "role TEXT NOT NULL CHECK (role IN ('admin','user')), "
+        "password_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', "
+        "hrv REAL NOT NULL DEFAULT 42.0, eda REAL NOT NULL DEFAULT 1.2, "
+        "hr REAL NOT NULL DEFAULT 68.0, notes TEXT NOT NULL DEFAULT '')"
+    )
+    legacy.execute(
+        "INSERT INTO users(id,email,name,role,password_hash) VALUES "
+        "('u1','u@exosoma.io','User','user','hash')"
+    )
+    legacy.commit()
+    legacy.close()
+
+    # Opening SQLiteStore must migrate `users` so 'facilitator' role is accepted
+    dstore = SQLiteStore(str(dash_db))
+    updated = dstore.update_user("u1", {"role": "facilitator"}, allow_role=True)
+    assert updated is not None and updated["role"] == "facilitator"
+
+    # Facilitator override persistence
+    ov = dstore.set_safety_override(
+        halted=True, halt_reason="pause", max_intensity=0.4,
+        allowed_modalities=["breath"], updated_by="u@exosoma.io",
+    )
+    assert ov["halted"] is True and ov["max_intensity"] == 0.4
+    assert ov["allowed_modalities"] == ["breath"]
+
+    # Record a labeled phone session in Dash
+    dstore.save_phone_session(
+        "phone-sess-001", "u1", "phone-wb-h10",
+        1700000000.0, 1700000060.0, "activated",
+        "Let's slow the pace together.", "felt grounded afterward",
+        json.dumps([
+            {"ts": 1700000001.0, "hr": 84.0, "hrv_rmssd": 31.0},
+            {"ts": 1700000002.0, "hr": 82.0, "hrv_rmssd": 34.0},
+        ]),
+    )
+    listed = dstore.list_phone_sessions(user_id="u1")
+    assert len(listed) == 1 and listed[0]["frame_count"] == 2
+    dash_canonical = dstore.export_canonical_sessions(user_id="u1")
+    assert len(dash_canonical) == 1 and dash_canonical[0]["schema_version"] == 1
+
+    # Record a native loop session in SessionStore, then bridge Dash -> SessionStore
+    bus = EventBus()
+    sstore = SessionStore(bus, loop_db, "h10-a", "loop-sess-001")
+    bus.publish(SenseFrame(source_id="h10-a", metrics={"hr": 68.0, "hrv_rmssd": 48.0}))
+    sstore.add_self_report("calm baseline")
+    sstore.close()
+
+    n1 = SessionStore.import_dash_sessions(loop_db, dash_db)
+    n2 = SessionStore.import_dash_sessions(loop_db, dash_db)  # idempotent
+    assert n1 == 1 and n2 == 0, f"expected (1, 0) imports, got ({n1}, {n2})"
+
+    unified = SessionStore.export_canonical_sessions(loop_db)
+    sids = {r["session_id"] for r in unified}
+    assert sids == {"loop-sess-001", "phone-sess-001"}
+    phone_rec = next(r for r in unified if r["session_id"] == "phone-sess-001")
+    assert len(phone_rec["frames"]) == 2
+    assert phone_rec["self_report"] == "felt grounded afterward"
+    assert phone_rec["estimates"][0]["band"] == "activated"
+
+
+# --------------------------------------------------------------------------- #
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

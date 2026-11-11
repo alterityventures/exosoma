@@ -30,6 +30,7 @@ from . import schemas
 from .security import (
     AuthError,
     ROLE_ADMIN,
+    ROLE_FACILITATOR,
     ROLE_USER,
     create_access_token,
     decode_token,
@@ -175,8 +176,14 @@ def create_app() -> FastAPI:
             decoded = decode_token(token)
         except AuthError as e:
             raise AuthError(str(e)) from e
-        require_role(decoded, (ROLE_ADMIN, ROLE_USER))
+        require_role(decoded, (ROLE_ADMIN, ROLE_FACILITATOR, ROLE_USER))
         return decoded
+
+    def get_current_facilitator(
+        user: dict = Depends(get_current_user),
+    ) -> dict:
+        require_role(user, (ROLE_ADMIN, ROLE_FACILITATOR))
+        return user
 
     def get_current_admin(
         user: dict = Depends(get_current_user),
@@ -273,7 +280,7 @@ def create_app() -> FastAPI:
         return _to_view(updated)
 
     # ------------------------------------------------------------------ #
-    # /sessions — label a phone-testbed session (the training set)
+    # /sessions — label, review, and export sessions (unified training set)
     # ------------------------------------------------------------------ #
     @app.post("/sessions", response_model=schemas.PhoneSessionResponse)
     async def save_session(
@@ -283,6 +290,8 @@ def create_app() -> FastAPI:
     ):
         store = get_store()
         user = store.find_by_email(decoded["sub"].lower())
+        if user is None:
+            raise HTTPException(status_code=404, detail="not found")
         import json
         session_id = f"{user['id']}-{int(time.time()*1000)}"
         store.save_phone_session(
@@ -292,6 +301,63 @@ def create_app() -> FastAPI:
             json.dumps([f.model_dump() for f in body.frames]),
         )
         return schemas.PhoneSessionResponse(session_id=session_id)
+
+    @app.get("/sessions", response_model=schemas.SessionListResponse)
+    async def list_sessions(
+        limit: int = 100,
+        decoded: dict = Depends(get_current_user),
+    ):
+        """End-users see only their own sessions; facilitators and admins see all."""
+        store = get_store()
+        user = store.find_by_email(decoded["sub"].lower())
+        if user is None:
+            raise HTTPException(status_code=404, detail="not found")
+        scope_uid = None if decoded.get("role") in (ROLE_ADMIN, ROLE_FACILITATOR) else user["id"]
+        rows = store.list_phone_sessions(user_id=scope_uid, limit=limit)
+        return schemas.SessionListResponse(
+            sessions=[schemas.SessionSummary(**r) for r in rows],
+            total=len(rows),
+        )
+
+    @app.get("/sessions/export", response_model=schemas.CanonicalExportResponse)
+    async def export_sessions(decoded: dict = Depends(get_current_user)):
+        """Export sessions in canonical v1 format compatible with SessionStore."""
+        store = get_store()
+        user = store.find_by_email(decoded["sub"].lower())
+        if user is None:
+            raise HTTPException(status_code=404, detail="not found")
+        scope_uid = None if decoded.get("role") in (ROLE_ADMIN, ROLE_FACILITATOR) else user["id"]
+        records = store.export_canonical_sessions(user_id=scope_uid)
+        return schemas.CanonicalExportResponse(
+            schema_version=1,
+            sessions=records,
+            total=len(records),
+        )
+
+    # ------------------------------------------------------------------ #
+    # /safety/override — facilitator/admin control over the loop
+    # ------------------------------------------------------------------ #
+    @app.get("/safety/override", response_model=schemas.SafetyOverrideView)
+    async def get_safety_override(decoded: dict = Depends(get_current_user)):
+        return schemas.SafetyOverrideView(**get_store().get_safety_override())
+
+    @app.put("/safety/override", response_model=schemas.SafetyOverrideView)
+    async def put_safety_override(
+        body: schemas.SafetyOverrideUpdate,
+        decoded: dict = Depends(get_current_facilitator),
+    ):
+        try:
+            mods = body.validated_modalities()
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        updated = get_store().set_safety_override(
+            halted=body.halted,
+            halt_reason=body.halt_reason,
+            max_intensity=body.max_intensity,
+            allowed_modalities=mods,
+            updated_by=decoded["sub"].lower(),
+        )
+        return schemas.SafetyOverrideView(**updated)
 
     # ------------------------------------------------------------------ #
     # /users — admin only
@@ -315,7 +381,9 @@ def create_app() -> FastAPI:
         user = store.get(user_id)
         if user is None:
             raise HTTPException(status_code=404, detail="not found")
-        updated = store.update_user(user_id, body.model_dump(exclude_unset=True))
+        updated = store.update_user(
+            user_id, body.model_dump(exclude_unset=True), allow_role=True
+        )
         return _to_view(updated)
 
     @app.get("/users/{user_id}", response_model=schemas.UserView)

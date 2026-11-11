@@ -91,6 +91,7 @@ def payload_issuer() -> str:
 # Role helpers
 # --------------------------------------------------------------------------- #
 ROLE_ADMIN = "admin"
+ROLE_FACILITATOR = "facilitator"
 ROLE_USER = "user"
 
 

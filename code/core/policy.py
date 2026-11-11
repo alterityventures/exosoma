@@ -41,17 +41,21 @@ class SimplePolicy:
         Conservative: never forces anything; low intensity by default."""
         band = estimate.band
         intensity = max(0.1, min(0.9, float(estimate.confidence)))
+        # Attribute the command to the sensed wearer (dyad: h10-a vs h10-b),
+        # falling back to the policy's own source_id only if unset.
+        wearer_id = estimate.source_id or self.source_id
 
         if band == NERVOUS_STATES.DYSREGULATED:
             # Calm-down: breath pacing + gentle theta/delta entrainment for
             # down-regulation (sleep/nidra-adjacent). tVNS is NOT auto-driven
             # here — that stays facilitator-gated (see modality map).
             return RegulateCommand(
-                source_id=self.source_id,
+                source_id=wearer_id,
                 modality=REGULATE_MODALITIES.BREATH,
                 intensity=intensity * 0.6,          # gentle, not forced
                 duration_s=120.0,
                 target_state=NERVOUS_STATES.SETTLED,
+                observed_state=band,
                 params={
                     "pattern": "4-4-6", "cue": "inhale-hold-exhale",
                     "entrain": "theta_4hz",         # soft theta for down-reg
@@ -61,11 +65,12 @@ class SimplePolicy:
         if band == NERVOUS_STATES.ACTIVATED:
             # Settle: breath pacing, lighter + alpha entrainment to calm focus.
             return RegulateCommand(
-                source_id=self.source_id,
+                source_id=wearer_id,
                 modality=REGULATE_MODALITIES.BREATH,
                 intensity=intensity * 0.35,
                 duration_s=60.0,
                 target_state=NERVOUS_STATES.SETTLED,
+                observed_state=band,
                 params={"pattern": "4-6", "cue": "longer-exhale",
                         "entrain": "alpha_10hz"},
             )
@@ -75,11 +80,12 @@ class SimplePolicy:
             # to avoid over-stimulating an already-calm state).
             if self.sustain_settled:
                 return RegulateCommand(
-                    source_id=self.source_id,
+                    source_id=wearer_id,
                     modality=REGULATE_MODALITIES.AUDITORY_ENTRAINMENT,
                     intensity=intensity * 0.2,       # very gentle
                     duration_s=120.0,
                     target_state=NERVOUS_STATES.SETTLED,
+                    observed_state=band,
                     params={"entrain": "alpha_10hz", "level": "subtle"},
                 )
             return None

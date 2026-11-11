@@ -38,12 +38,15 @@ model = SlidingModel("model", bus, window=8)
 policy = SimplePolicy("policy")
 
 from core.types import RegulateCommand
+from core.safety import SafetyGate
+gate = SafetyGate(layer=2, facilitated=True)
 commands = []
 def on_state(est):
     cmd = policy.decide(est)
     if cmd is not None:
-        cmd.params["wearer"] = est.source_id   # dyad: whose state drove it
-        commands.append(cmd)
+        gated = gate.evaluate(cmd)
+        if gated is not None:
+            commands.append(gated)
 bus.subscribe(StateEstimate, on_state)
 
 print("dyad smoke: facilitator (calm) + client (aroused), 3s…")
@@ -60,7 +63,7 @@ print(f"estimates: {len(observed)}")
 for src, d in per.items():
     print(f"  {src}: {d}")
 print(f"regulate commands: {len(commands)} "
-      f"(wearers: {sorted(set(c.params.get('wearer') for c in commands))})")
+      f"(wearers: {sorted(set(c.source_id for c in commands))})")
 assert any(e.source_id == "h10-a" for e in observed), "facilitator estimates missing"
 assert any(e.source_id == "h10-b" for e in observed), "client estimates missing"
 bands_b = {e.band for e in observed if e.source_id == "h10-b"}
